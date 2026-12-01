@@ -4,6 +4,8 @@ dist
 .DS_Store
 .research
 
-# local-only: decryption keys and extracted game data must never be committed
+# local-only: decryption keys, caches, and extracted game data must never be committed
 *.local.json
+/.cache
 /out
+/apps/noclip/viewer/out

@@ -3,11 +3,12 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "pnpm --filter @endfield-noclip/viewer dev",
-		"build": "oxlint && pnpm --filter @endfield-noclip/viewer build",
-		"preview": "pnpm --filter @endfield-noclip/viewer preview",
-		"extract": "node packages/extractor/src/cli.ts",
-		"test": "node --test \"packages/*/src/**/*.test.ts\"",
+		"ef": "node packages/cli/src/cli.ts",
+		"noclip": "node apps/noclip/packer/src/cli.ts",
+		"noclip:dev": "pnpm --filter @endfield/noclip-viewer dev",
+		"noclip:build": "oxlint && pnpm --filter @endfield/noclip-viewer build",
+		"noclip:preview": "pnpm --filter @endfield/noclip-viewer preview",
+		"test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/*/*/src/**/*.test.ts\"",
 		"fmt": "oxfmt",
 		"lint": "oxlint"
 	},

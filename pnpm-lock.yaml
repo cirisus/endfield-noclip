@@ -30,14 +30,22 @@ importers:
         specifier: 7.1.0-beta.tsrs5
         version: 7.1.0-beta.tsrs5
 
-  packages/extractor:
+  apps/noclip/format: {}
+
+  apps/noclip/packer:
     dependencies:
-      '@endfield-noclip/formats':
+      '@endfield/cli':
         specifier: workspace:*
-        version: link:../formats
-      '@endfield-noclip/package-format':
+        version: link:../../../packages/cli
+      '@endfield/formats':
         specifier: workspace:*
-        version: link:../package-format
+        version: link:../../../packages/formats
+      '@endfield/install':
+        specifier: workspace:*
+        version: link:../../../packages/install
+      '@endfield/noclip-format':
+        specifier: workspace:*
+        version: link:../format
       '@mary-ext/array-fns':
         specifier: ^0.1.0
         version: 0.1.0
@@ -57,26 +65,11 @@ importers:
         specifier: 1.3.0
         version: 1.3.0
 
-  packages/formats:
+  apps/noclip/viewer:
     dependencies:
-      '@mary-ext/array-fns':
-        specifier: ^0.1.0
-        version: 0.1.0
-      '@noble/ciphers':
-        specifier: ^2.4.0
-        version: 2.4.0
-    devDependencies:
-      ktx-parse:
-        specifier: 2.0.0
-        version: 2.0.0
-
-  packages/package-format: {}
-
-  packages/viewer:
-    dependencies:
-      '@endfield-noclip/package-format':
+      '@endfield/noclip-format':
         specifier: workspace:*
-        version: link:../package-format
+        version: link:../format
       '@mary-ext/array-fns':
         specifier: ^0.1.0
         version: 0.1.0
@@ -123,6 +116,49 @@ importers:
       vite:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1)
+
+  packages/cli:
+    dependencies:
+      '@endfield/formats':
+        specifier: workspace:*
+        version: link:../formats
+      '@endfield/install':
+        specifier: workspace:*
+        version: link:../install
+      '@mary-ext/array-fns':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@optique/core':
+        specifier: ^1.4.0
+        version: 1.4.0
+      '@optique/run':
+        specifier: ^1.4.0
+        version: 1.4.0
+
+  packages/formats:
+    dependencies:
+      '@mary-ext/array-fns':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@noble/ciphers':
+        specifier: ^2.4.0
+        version: 2.4.0
+    devDependencies:
+      ktx-parse:
+        specifier: 2.0.0
+        version: 2.0.0
+
+  packages/install:
+    dependencies:
+      '@endfield/formats':
+        specifier: workspace:*
+        version: link:../formats
+      '@mary-ext/array-fns':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@mary-ext/ds-queue':
+        specifier: ^0.1.0
+        version: 0.1.0
 
 packages:
 

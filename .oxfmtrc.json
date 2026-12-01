@@ -15,7 +15,7 @@
 		"customGroups": [
 			{
 				"groupName": "this",
-				"elementNamePattern": ["@endfield-noclip/**"]
+				"elementNamePattern": ["@endfield/**"]
 			},
 			{
 				"groupName": "bun",

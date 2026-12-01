@@ -1,43 +1,52 @@
-Endfield's game levels in the browser: an offline extractor turns a local game install into a
-package, and a WebGPU viewer streams that package one level at a time.
+Endfield datamining toolkit and applications: shared format decoders, local install access, a
+general-purpose datamining CLI, and vertical apps (currently the WebGPU noclip viewer).
 
-Last verified: 2026-11-23
+Last verified: 2026-12-01
 
 ## layout
 
-- `packages/formats`: environment-agnostic decoders for the game's containers and Unity/Endfield
-  formats
-- `packages/extractor`: the `pnpm extract` CLI; reads the install and writes packages to
-  `out/<map>/`
-- `packages/package-format`: the package contract shared by the packer and the viewer
-- `packages/viewer`: the WebGPU viewer (React, Vite)
-- `docs/`: game-data findings, implementation docs, and tooling guides
+- `packages/formats` (`@endfield/formats`): environment-agnostic decoders for the game's containers
+  and Unity/Endfield formats
+- `packages/install` (`@endfield/install`): local install access — config/keys, VFS, bundles,
+  cross-bundle asset resolution, and world indexing
+- `packages/cli` (`@endfield/cli`): the `pnpm ef` datamining CLI (`init`, `vfs`, `bundle`, `data`,
+  `inspect`)
+- `apps/noclip/`: the WebGPU noclip viewer app
+  - `apps/noclip/format` (`@endfield/noclip-format`): package contract shared by the packer and
+    viewer
+  - `apps/noclip/packer` (`@endfield/noclip-packer`): the `pnpm noclip` CLI; reads the install and
+    writes packages to `apps/noclip/viewer/out/<map>/`
+  - `apps/noclip/viewer` (`@endfield/noclip-viewer`): the WebGPU viewer (React, Vite)
+  - `apps/noclip/docs/`: noclip packer, package format, and viewer docs
+- `docs/`: repo-wide architecture, datamining guide, and `docs/game-data/` findings
 
 ## docs
 
-read the tooling guides first when working with the viewer or game data:
+read the tooling guides first when working with game data or the noclip viewer:
 
-- [docs/driving-the-viewer.md](docs/driving-the-viewer.md): opening, posing, inspecting, and
-  profiling the viewer in a browser
-- [docs/extraction.md](docs/extraction.md): running `pnpm extract` to pack scenes, query game data,
-  and audit packages
+- [docs/datamining.md](docs/datamining.md): running `pnpm ef` to derive keys and query game data
+- [apps/noclip/docs/packing.md](apps/noclip/docs/packing.md): running `pnpm noclip` to pack scenes,
+  inspect scenery, and audit packages
+- [apps/noclip/docs/driving-the-viewer.md](apps/noclip/docs/driving-the-viewer.md): opening, posing,
+  inspecting, and profiling the viewer in a browser
 
 read the reference docs as needed for the area you're touching, and update them in the same commit
 when behavior or findings change (they are the only durable record):
 
 - [docs/architecture.md](docs/architecture.md): package map, data flow, and full doc index
-- [docs/status.md](docs/status.md): known gaps and open unknowns
 - `docs/game-data/`: only what we know about the game itself
-- `docs/extraction/`, `docs/package-format.md`, `docs/viewer/`: how our code implements it
+- `apps/noclip/docs/`: how noclip implements it (`packing/`, `package-format.md`, `viewer/`,
+  `status.md`)
 
 ## development notes
 
 ### project management
 
 - manage tools like Node.js, Bun, and pnpm with mise
-- run the dev server with `pnpm run dev`, build with `pnpm run build` (Vite)
-- run tests with `pnpm test` (`node --test`), the extractor with `pnpm extract <command>` (no
-  arguments lists commands)
+- run the datamining CLI with `pnpm ef <command>` (no arguments lists commands)
+- run the noclip packer/auditor CLI with `pnpm noclip <command>`
+- run the noclip viewer dev server with `pnpm noclip:dev`, build with `pnpm noclip:build` (Vite)
+- run tests with `pnpm test` (`node --test`)
 - format with `pnpm run fmt` (oxfmt)
 - lint and typecheck with `pnpm run lint` (oxlint)
 - check `pnpm view <package>` before adding a new dependency
