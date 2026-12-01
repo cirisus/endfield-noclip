@@ -197,7 +197,7 @@ export const runFilters = async (values: FiltersArgs): Promise<void> => {
 				`${filter.id}: ${filter.name}${filter.unsupported.length ? ` (partial: ${filter.unsupported.join(', ')})` : ''}`,
 			);
 		}
-		const library: PhotoFilters = { format: 'endfield-noclip.photo-filters', version: 4, filters };
+		const library: PhotoFilters = { format: 'endfield-noclip.photo-filters', version: 5, filters };
 		const output = resolve(values.output);
 		await mkdir(dirname(output), { recursive: true });
 		await writeFile(output, JSON.stringify(library));

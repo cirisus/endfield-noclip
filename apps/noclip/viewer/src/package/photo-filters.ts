@@ -186,6 +186,13 @@ const effect = (value: unknown): boolean => {
 		!vector(value.matrix, 16) ||
 		!vector(value.tint, 4) ||
 		typeof value.ignorePostExposure !== 'boolean' ||
+		(value.noise !== undefined &&
+			(!object(value.noise) ||
+				!finite(value.noise.frequency) ||
+				value.noise.frequency < 0 ||
+				typeof value.noise.damping !== 'boolean' ||
+				!finite(value.noise.scrollSpeed) ||
+				!vector(value.noise.strength, 2))) ||
 		!particles(value.particles)
 	) {
 		return false;
@@ -263,7 +270,7 @@ export const parsePhotoFilters = (value: unknown): PhotoFilters => {
 	if (
 		!object(value) ||
 		value.format !== 'endfield-noclip.photo-filters' ||
-		value.version !== 4 ||
+		(value.version !== 4 && value.version !== 5) ||
 		!Array.isArray(value.filters) ||
 		value.filters.length > 64
 	) {

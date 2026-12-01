@@ -1,16 +1,55 @@
 /* oxlint-disable no-await-in-loop -- bounded prefab traversal and conversion */
 import { UnityClass } from '@endfield/formats/unity/serialized-file';
-import { isObject } from '@endfield/formats/unity/values';
+import type { TypeTreeObject } from '@endfield/formats/unity/type-tree';
+import { booleanField, numberField, objectField } from '@endfield/formats/unity/values';
 import { loadTexture } from '@endfield/install/assets/asset-decode';
 import { RENDER_PIPELINE_QUAD_PATH } from '@endfield/install/assets/builtin-resources';
 import type { Context } from '@endfield/install/context';
 import { CurveMode, ParticleAlignment, ParticleRenderMode } from '@endfield/noclip-format/particles';
-import type { PhotoEffect } from '@endfield/noclip-format/photo-filters';
+import type { PhotoEffect, PhotoNoise } from '@endfield/noclip-format/photo-filters';
 
+import { isConstantCurve, readMinMaxCurve, SimulationSpace } from '../../../game/effects/particle-system.ts';
 import { loadMaterial } from '../../../game/materials/material-load.ts';
-import { PRUNE, walkPrefab } from '../../../game/prefabs/prefab-walk.ts';
 import { readPrefabRenderers } from '../../../game/prefabs/prefab.ts';
 import { convertTexture } from '../../../pipeline/compile/textures.ts';
+
+/**
+ * @param system source system with an enabled NoiseModule
+ * @returns the position noise parameters, or null for unsupported authoring
+ */
+export const readPhotoNoise = (system: TypeTreeObject): PhotoNoise | null => {
+	const module = objectField(system, 'NoiseModule');
+	const curve = (name: string) => readMinMaxCurve(objectField(module, name));
+	const constant = (name: string, value: number) => {
+		const setting = curve(name);
+		return setting.mode === CurveMode.Constant && setting.scalar === value;
+	};
+	if (
+		numberField(system, 'moveWithTransform') !== SimulationSpace.World ||
+		!booleanField(system, 'autoRandomSeed') ||
+		numberField(module, 'octaves') !== 1 ||
+		numberField(module, 'quality') !== 2 ||
+		booleanField(module, 'separateAxes') ||
+		booleanField(module, 'remapEnabled') ||
+		!constant('positionAmount', 1) ||
+		!constant('rotationAmount', 0) ||
+		!constant('sizeAmount', 0)
+	) {
+		return null;
+	}
+	const strength = curve('strength');
+	const scroll = curve('scrollSpeed');
+	const frequency = numberField(module, 'frequency');
+	if (!isConstantCurve(strength) || scroll.mode !== CurveMode.Constant || frequency < 0) {
+		return null;
+	}
+	return {
+		frequency,
+		damping: booleanField(module, 'damping'),
+		scrollSpeed: scroll.scalar,
+		strength: [strength.mode === CurveMode.Constant ? strength.scalar : strength.min, strength.scalar],
+	};
+};
 
 /**
  * @param context the source install
@@ -45,6 +84,7 @@ export const loadPhotoEffects = async (
 		decalCube: null,
 		locked: false,
 		effectLod: 'camera',
+		includeParticleSource: true,
 	})) {
 		const particles = draw.particles;
 		if (
@@ -112,10 +152,21 @@ export const loadPhotoEffects = async (
 		}
 		const tint = record.colors['_TintColor'] ?? [1, 1, 1, 1];
 		const intensity = record.floats['_TintColorIntensity'] ?? 1;
+		let noise: PhotoNoise | null = null;
+		for (const module of draw.droppedModules ?? []) {
+			if (module === 'NoiseModule' && draw.particleSource) {
+				noise = readPhotoNoise(await resolver.read(draw.particleSource));
+				if (noise) {
+					continue;
+				}
+			}
+			unsupported.push(`${draw.name}: unsupported ${module}`);
+		}
 		effects.push({
 			name: draw.name,
 			matrix: Array.from(draw.matrix),
 			particles,
+			...(noise && { noise }),
 			tint: [
 				tint[0] * intensity,
 				tint[1] * intensity,
@@ -132,22 +183,5 @@ export const loadPhotoEffects = async (
 			},
 		});
 	}
-	// the shared closed-form particle evaluator deliberately ignores Unity's noise module.
-	await walkPrefab(
-		resolver,
-		root,
-		{
-			enter: (node) => (node.active ? null : PRUNE),
-			visit: async (node) => {
-				for (const component of node.ofClass(UnityClass.ParticleSystem)) {
-					const raw = await component.read();
-					if (isObject(raw.NoiseModule) && raw.NoiseModule.enabled) {
-						unsupported.push('particle noise');
-					}
-				}
-			},
-		},
-		null,
-	);
 	return { effects, unsupported };
 };

@@ -5,7 +5,9 @@ import type { Vec3 } from '@endfield/noclip-format/values';
 import type { TgpuBindGroup, TgpuRoot, TgpuRenderPipeline } from 'typegpu';
 
 import type { AsyncPipeline, PipelineCache } from '../../gfx/pipeline-cache.ts';
+import { times3Columns } from '../../math/mat3.ts';
 import { dot } from '../../math/vec3.ts';
+import { NoiseField } from '../../particles/noise.ts';
 import { hashText } from '../../particles/random.ts';
 import { screenRatio, type ParticleView } from '../../particles/row-geometry.ts';
 import {
@@ -117,9 +119,26 @@ export class PhotoParticles {
 					layout.rowsPerImage * block.blockHeight,
 				]);
 			}
+			const seed = hashText(`${filter.id}/${effect.name}`);
+			let noise: NoiseField | null = null;
+			if (effect.noise) {
+				// The game samples the field in world space even though the shared simulation emits local rows.
+				const cameraAxes = [anchor.right, anchor.up, anchor.forward];
+				const m = effect.matrix;
+				const x = times3Columns(cameraAxes, m.slice(0, 3));
+				const y = times3Columns(cameraAxes, m.slice(4, 7));
+				const z = times3Columns(cameraAxes, m.slice(8, 11));
+				const offset = times3Columns(cameraAxes, m.slice(12, 15));
+				noise = new NoiseField(
+					effect.noise,
+					seed,
+					[x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]],
+					[anchor.position[0] + offset[0], anchor.position[1] + offset[1], anchor.position[2] + offset[2]],
+				);
+			}
 			this.#emitters.push({
 				effect,
-				simulation: new ParticleSimulation(effect.particles, hashText(`${filter.id}/${effect.name}`)),
+				simulation: new ParticleSimulation(effect.particles, seed, noise),
 				texture,
 				buffer: this.#device.createBuffer({
 					size: this.#rows.byteLength,

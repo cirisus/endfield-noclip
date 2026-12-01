@@ -6,8 +6,8 @@ import type { TextureSampler } from './textures.ts';
 export interface PhotoFilters {
 	/** separate from the scene package contract */
 	format: 'endfield-noclip.photo-filters';
-	/** incompatible photo-library changes increment this version */
-	version: 4;
+	/** v5 includes authored particle noise; v4 exports retain their recorded limitations */
+	version: 4 | 5;
 	/** table order, with names resolved from the install */
 	filters: PhotoFilter[];
 }
@@ -59,6 +59,8 @@ export interface PhotoEffect {
 	matrix: number[];
 	/** current scene particle settings; only free motion without gravity or clamping is supported */
 	particles: ParticleSystemInfo;
+	/** world-space, single-octave High noise affecting position on all three axes */
+	noise?: PhotoNoise;
 	/** linear HDR tint including intensity; alpha includes the material's opacity */
 	tint: [number, number, number, number];
 	/** cancels post exposure for emission, as the source material requests */
@@ -71,4 +73,16 @@ export interface PhotoEffect {
 		sampler: TextureSampler;
 		levels: string[];
 	};
+}
+
+/** Unity NoiseModule settings used by the camera effect */
+export interface PhotoNoise {
+	/** scales the field's spatial coordinates */
+	frequency: number;
+	/** cancels the frequency multiplier on the field's derivatives */
+	damping: boolean;
+	/** distance the noise coordinates scroll each second */
+	scrollSpeed: number;
+	/** minimum and maximum strength, sampled once per particle */
+	strength: [number, number];
 }

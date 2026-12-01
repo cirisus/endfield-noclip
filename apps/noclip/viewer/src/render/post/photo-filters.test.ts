@@ -91,12 +91,15 @@ const filter = (): PhotoFilter => ({
 });
 const library = (filters: PhotoFilter[]) => ({
 	format: 'endfield-noclip.photo-filters',
-	version: 4,
+	version: 5,
 	filters,
 });
 
 test('rejects incompatible libraries, duplicate ids, malformed grading and invalid GPU payload sizes', () => {
 	assert.equal(parsePhotoFilters(library([filter()])).filters.length, 1);
+	const legacy = { ...filter(), unsupported: ['particle noise'] };
+	assert.deepEqual(parsePhotoFilters({ ...library([legacy]), version: 4 }).filters, [legacy]);
+	assert.throws(() => parsePhotoFilters({ ...library([]), version: 6 }), /unsupported/);
 	assert.throws(() => parsePhotoFilters({ ...library([]), version: 1 }), /unsupported/);
 	assert.throws(() => parsePhotoFilters(library([filter(), filter()])), /invalid photo filter/);
 	assert.throws(
@@ -162,6 +165,15 @@ test('bloom overrides preserve the scene tint and unrelated post sections, and n
 test('rejects malformed effect transforms, particle curves, texture mips and unsupported render states', () => {
 	const parse = (fx: PhotoEffect) => parsePhotoFilters(library([{ ...filter(), effects: [fx] }]));
 	assert.equal(parse(effect()).filters[0].effects?.length, 1);
+	const noise = { frequency: 0.5, damping: true, scrollSpeed: 0.77, strength: [0.01, 0.1] } as const;
+	assert.deepEqual(
+		parse({ ...effect(), noise: { ...noise, strength: [...noise.strength] } }).filters[0].effects?.[0].noise,
+		noise,
+	);
+	assert.throws(
+		() => parse({ ...effect(), noise: { ...noise, strength: [0.01, Infinity] } }),
+		/invalid effects/,
+	);
 	const box = effect();
 	box.particles.shape = {
 		kind: 5,
