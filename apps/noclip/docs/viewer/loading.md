@@ -91,6 +91,11 @@ short frames.
 
 ## URL parameters
 
+add `filters=/photo-filters.local.json` to the query string to load a
+[photography library](../packing.md#photography-filters). the photo filters panel selects a look,
+adjusts its LUT contribution, and lists effects that the viewer can only partially reproduce. select
+`none` to restore scene grading.
+
 | parameter | meaning                                                                                                                    |
 | --------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `package` | dev package name (served from `/packages/<name>/`), or a directory URL/path starting with `/`, `./`, `../`, or `http(s):/` |
