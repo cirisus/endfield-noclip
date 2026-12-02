@@ -37,10 +37,10 @@ Photo library v5 carries the single-octave High noise used by Black and Gold's a
 The viewer samples the curl of three scrolling 3D Perlin fields in world space and integrates it as
 extra velocity. The authored frequency is 0.5, scroll speed is 0.77 and damping is enabled. Each
 particle draws a fixed strength between 0.01 and 0.1. The viewer assigns a reproducible seed to the
-auto-seeded emitter. Other noise configurations in photo effects are reported as partial.
-The PC player's gradient table and derivative sampling order match Unity 2022.3.62f3. Regression
-fixtures use independent numerical derivatives of the scalar field. Direct in-game trajectory
-capture remains unverified.
+auto-seeded emitter. Other noise configurations in photo effects are reported as partial. The PC
+player's gradient table and derivative sampling order match Unity 2022.3.62f3. Regression fixtures
+use independent numerical derivatives of the scalar field. Direct in-game trajectory capture remains
+unverified.
 
 ### emission
 
