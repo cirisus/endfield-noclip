@@ -12,6 +12,8 @@ export interface BlobRange {
 	/** absolute byte range in the archive, `[start, end)` */
 	start: number;
 	end: number;
+	/** keep this range separate even when it neighbours another request, e.g. a cached texture piece */
+	exact?: boolean;
 }
 
 /** one range read covering several queued blobs */
@@ -31,6 +33,7 @@ export class BlobCoalescer {
 	#archive: Int32Array;
 	#start: Float64Array;
 	#end: Float64Array;
+	#exact: Uint8Array;
 	/** readable blobs in (archive, start) order */
 	#order: Int32Array;
 	/** by blob: its index in {@link #order}, or -1 for blobs that aren't read by range */
@@ -48,6 +51,7 @@ export class BlobCoalescer {
 		this.#archive = new Int32Array(count);
 		this.#start = new Float64Array(count);
 		this.#end = new Float64Array(count);
+		this.#exact = new Uint8Array(count);
 		this.#position = new Int32Array(count).fill(-1);
 		this.#taken = new Uint32Array(count);
 		const readable: number[] = [];
@@ -55,6 +59,7 @@ export class BlobCoalescer {
 			const r = range(blob);
 			if (r !== null) {
 				this.#archive[blob] = r.archive;
+				this.#exact[blob] = r.exact ? 1 : 0;
 				this.#start[blob] = r.start;
 				this.#end[blob] = r.end;
 				readable.push(blob);
@@ -102,7 +107,7 @@ export class BlobCoalescer {
 				return false;
 			}
 			const blob = order[p];
-			return archives[blob] === archive && taken[blob] !== call && queued(blob);
+			return archives[blob] === archive && !this.#exact[blob] && taken[blob] !== call && queued(blob);
 		};
 		const heap = this.#seedHeap(priorities, n);
 		let size = n;
@@ -120,18 +125,22 @@ export class BlobCoalescer {
 			let end = ends[seed];
 			const members = [seed];
 			taken[seed] = call;
+			if (this.#exact[seed]) {
+				reads.push({ members, start, end });
+				continue;
+			}
 			// right first, skipping over blobs that aren't queued while the gap allows
 			let right = at + 1;
 			let left = at - 1;
 			while (members.length < COALESCE_COUNT) {
 				while (right < order.length && archives[order[right]] === archive && !usable(right, archive)) {
-					if (starts[order[right]] - end > COALESCE_GAP) {
+					if (this.#exact[order[right]] || starts[order[right]] - end > COALESCE_GAP) {
 						break;
 					}
 					right++;
 				}
 				while (left >= 0 && archives[order[left]] === archive && !usable(left, archive)) {
-					if (start - ends[order[left]] > COALESCE_GAP) {
+					if (this.#exact[order[left]] || start - ends[order[left]] > COALESCE_GAP) {
 						break;
 					}
 					left--;

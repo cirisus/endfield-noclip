@@ -56,6 +56,8 @@ export interface TerrainSplatInfo {
 	textureSize: number;
 	/** mip levels per layer texture */
 	textureLevels: number;
+	/** layer texel format; omitted means `bc7` */
+	textureFormat?: 'bc7' | 'rgba8';
 	/** {@link BlobKind.TerrainLayer} blobs by texture index: sRGB albedo with height in alpha */
 	diffuse: number[];
 	/** ... linear normal xy, roughness, occlusion */

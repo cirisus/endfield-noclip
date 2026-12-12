@@ -92,6 +92,8 @@ export interface ResidentSplat {
 	bytes: number;
 	/** layer of the detail texture arrays */
 	slot: number;
+	/** pinned texture blobs this page's cells can sample */
+	layerBlobs: ReadonlySet<number>;
 }
 
 /** GPU residency of a terrain layer texture (the terrain renderer owns the array) */

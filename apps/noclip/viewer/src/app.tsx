@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { sourceFromParam } from './package/dev-packages.ts';
 import type { PackageSource } from './package/package-source.ts';
+import type { TourCameraPose } from './tour/tour-math.ts';
 import { CameraReadout } from './ui/camera-readout.tsx';
 import { describeError } from './ui/format.ts';
 import { LevelsPanel } from './ui/levels-panel.tsx';
@@ -25,8 +26,19 @@ const setParam = (name: string, value: string | null): void => {
 	history.replaceState(null, '', url);
 };
 
-export const App = () => {
+/** optional handoff state when entering 3D mode from the lightweight panoramic tour */
+export interface AppProps {
+	/** initial camera pose to snap to after opening the package */
+	initialCamera?: TourCameraPose;
+	/** when true, skips opening the remote `?package=` so the user can open a local package folder */
+	skipInitialRemote?: boolean;
+	/** callback to return to lightweight panoramic tour mode when available */
+	onBackToTour?: () => void;
+}
+
+export const App = ({ initialCamera, skipInitialRemote = false, onBackToTour }: AppProps = {}) => {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const appliedInitialCamera = useRef(false);
 	const [viewer, setViewer] = useState<Viewer | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [current, setCurrent] = useState<OpenPackage | null>(null);
@@ -38,15 +50,30 @@ export const App = () => {
 		setCurrent({ label: source.label, param });
 		target
 			.load(source, new URL(location.href).searchParams.get(LEVEL_PARAM), setStatus)
-			.then(() => setStatus(''))
+			.then(() => {
+				if (initialCamera !== undefined && !appliedInitialCamera.current) {
+					appliedInitialCamera.current = true;
+					target.camera.position = [
+						initialCamera.position[0],
+						initialCamera.position[1],
+						initialCamera.position[2],
+					];
+					target.camera.yaw = initialCamera.yaw;
+					target.camera.pitch = initialCamera.pitch;
+					target.setOptions({});
+				}
+				setStatus('');
+			})
 			.catch((err: unknown) => {
 				setCurrent(null);
 				setStatus(`couldn't open ${source.label}: ${describeError(err)}`);
 			});
 	};
-	const openInitial = useEffectEvent((instance: Viewer, param: string) =>
-		open(instance, sourceFromParam(param), param),
-	);
+	const openInitial = useEffectEvent((instance: Viewer, param: string) => {
+		if (!skipInitialRemote) {
+			open(instance, sourceFromParam(param), param);
+		}
+	});
 
 	useEffect(() => {
 		const canvas = canvasRef.current;
@@ -118,6 +145,13 @@ export const App = () => {
 						<StatsPanel viewer={viewer} />
 					</div>
 					<div className="dock right">
+						{onBackToTour !== undefined && (
+							<section className="panel" aria-label="tour mode">
+								<button type="button" onClick={onBackToTour}>
+									返回轻量全景模式
+								</button>
+							</section>
+						)}
 						<LevelsPanel viewer={viewer} />
 						<SceneControls viewer={viewer} />
 						<SettingsPanel viewer={viewer} />

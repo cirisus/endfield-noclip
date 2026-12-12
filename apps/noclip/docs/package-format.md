@@ -77,8 +77,11 @@ range-read blobs without fetching shard JSON headers.
 - **blob identity**: first 128 bits of the SHA-256 of the **stored** (post-codec) bytes as 32
   lowercase hex digits; member path `blobs/[<locality>/]<hash>.<ext>` (`blobPath`). duplicate stored
   bytes share one blob in the archive and locality of first use.
-- **codec** (`BlobCodec`): `0` none, `1` single zstd frame. zstd is kept only when it saves at least
-  1/32 of the bytes ([settings](packing.md#asset-conversion-and-workers)).
+- **codec** (`BlobCodec`): `0` none, `1` single zstd frame, `2` framed AVIF texture (`EFAV` header +
+  AVIF payload(s) for `rgba8unorm` / `rgba8unorm-srgb` textures, terrain layers, and `rgb9e5ufloat`
+  log-HDR reflection probe cubemaps, optionally generating lower mip levels on the decode worker).
+  zstd is kept only when it saves at least 1/32 of the bytes
+  ([settings](packing.md#asset-conversion-and-workers)).
 - **offsets**: u32 (max 4 GiB per archive).
 - **core offsets**: `ArchiveInfo.dataOffset` is `null` for `core.czar`. readers load the core whole
   and measure core blob offsets from the first member's byte offset. `blobs/…` sorts before all
@@ -359,8 +362,9 @@ images share the surface page's layout
 omit the ref and log to `debug/terrain.json`.
 
 `terrain.splat` (`TerrainSplatInfo`) stores the named layer table (repeats/m, offsets, mean colour,
-scales, remaps), `textureSize`, `textureLevels`, and `TerrainLayer` blob refs (raw BC7 levels
-largest-first, `< 4²` padded to 1 block; top 1024² level dropped, starting at 512²) in
+scales, remaps), `textureSize`, `textureLevels`, optional `textureFormat` (`'bc7'` default, or
+`'rgba8'` for transcoded AVIF layer blobs), and `TerrainLayer` blob refs (raw BC7 or RGBA8 levels
+largest-first, `< 4²` BC7 padded to 1 block; top 1024² level dropped, starting at 512²) in
 `assets/terrain-layers-<id>.czar`. `splat` is `null` if layer data is missing or inconsistent
 (`debug/terrain.json` `layerProblem`).
 
@@ -415,8 +419,13 @@ each stream is one vertex buffer, numbered by Unity's `VertexAttribute`:
 
 ### textures (`.tex`)
 
-raw BC or float blocks unchanged (no transcoding, no KTX2); sRGB comes from the texture asset. each
-texture splits into pieces:
+raw BC or float blocks unchanged by default (no KTX2); sRGB comes from the texture asset. packages
+post-processed for web delivery (`optimize-package.ts`) may also transcode eligible 2D/cube/array
+BC7/BC5 textures and terrain layers into `BlobCodec.Avif` (`rgba8unorm` / `rgba8unorm-srgb`, with
+optional worker-generated coverage-preserving mip chains) and BC6H reflection probe cubemaps into
+log-HDR AVIF (`rgb9e5ufloat`, keeping all prefiltered mip levels), using opaque RGB, split-channel
+linear grayscale, or RGB+alpha framing so 2D canvas decoding avoids premultiplied-alpha loss and
+YCbCr cross-channel bleed. each texture splits into pieces:
 
 - **tail**: longest run of smallest mip levels totalling ≤ `TEXTURE_TAIL_BYTES` (64 KiB) as one
   blob.

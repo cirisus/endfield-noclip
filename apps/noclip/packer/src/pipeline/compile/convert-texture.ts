@@ -28,7 +28,7 @@ export const convertTextureJob = async (
 ): Promise<TextureOutput> => {
 	const { bundleIndex, file, pathId } = job.locator;
 	const texture = await loadTexture(resolver, await resolver.objectIn(bundleIndex, file, pathId));
-	const converted = convertTexture(texture);
+	const converted = convertTexture(texture, job.arrayLayers);
 	const metas = await Promise.all(
 		converted.pieces.map((piece) => storeCompressed(blobs, memos, piece.data, job.zstdLevel, zstdSync)),
 	);

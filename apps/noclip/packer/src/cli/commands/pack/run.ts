@@ -77,7 +77,7 @@ export const runPack = async (args: PackArgs): Promise<void> => {
 		let outDir: string;
 		if (args.output === undefined) {
 			const name = level === null ? args.scene : `${args.scene}-${level}`;
-			outDir = resolve(new URL(name, DEFAULT_OUT).pathname);
+			outDir = fileURLToPath(new URL(name, DEFAULT_OUT));
 		} else {
 			outDir = resolve(args.output);
 		}

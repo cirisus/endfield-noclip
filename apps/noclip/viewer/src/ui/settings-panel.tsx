@@ -304,6 +304,15 @@ export const SettingsPanel = ({ viewer }: { viewer: Viewer }) => {
 				step={1}
 				unit="levels"
 			/>
+			<Slider
+				viewer={viewer}
+				name="maxTexels"
+				label="texture cap (0 = off)"
+				min={0}
+				max={2048}
+				step={32}
+				unit="px"
+			/>
 			<Toggle viewer={viewer} name="animate" label="animate" />
 			<Toggle viewer={viewer} name="continuous" label="render every frame" />
 		</section>

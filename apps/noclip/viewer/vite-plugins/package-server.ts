@@ -22,14 +22,23 @@ import { DEV_PACKAGES_INDEX, DEV_PACKAGES_PREFIX, type DevPackage } from '../src
 export const packageServer = (root: string): Plugin => {
 	// `dev` looks files up per request, since packages are rewritten while the server runs
 	const files = sirv(root, { dev: true, etag: true, extensions: [] });
+	const compressed = sirv(root, { dev: true, etag: true, extensions: [], brotli: true });
 	const middleware: Connect.NextHandleFunction = (req, res) => {
 		// mounted under the prefix, so the URL is package-relative
-		if (new URL(req.url ?? '/', 'http://localhost').pathname === `/${DEV_PACKAGES_INDEX}`) {
+		const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+		if (pathname === `/${DEV_PACKAGES_INDEX}`) {
 			listPackages(root, res).catch((err: unknown) => {
 				res.statusCode = 500;
 				res.end(String(err));
 			});
 			return;
+		}
+		if (pathname.endsWith(`/${CORE_ARCHIVE}`)) {
+			res.setHeader('Vary', 'Accept-Encoding');
+			if (req.headers.range === undefined && acceptsBrotli(req.headers['accept-encoding'])) {
+				compressed(req, res);
+				return;
+			}
 		}
 		// sirv answers one range; the viewer asks for several of an archive at once
 		const ranges = parseRanges(req.headers.range);
@@ -56,6 +65,24 @@ export const packageServer = (root: string): Plugin => {
 			server.middlewares.use(prefix, middleware);
 		},
 	};
+};
+
+// sirv probes a `.br` sibling but doesn't interpret q=0. only opt in for explicitly accepted br.
+const acceptsBrotli = (header: string | undefined): boolean => {
+	let br = 0;
+	let identity = 0;
+	for (const item of (header ?? '').toLowerCase().split(',')) {
+		const match = /^\s*(br|identity)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/.exec(item);
+		if (match !== null) {
+			const quality = Number(match[2] ?? 1);
+			if (match[1] === 'br') {
+				br = quality;
+			} else {
+				identity = quality;
+			}
+		}
+	}
+	return br > 0 && br >= identity;
 };
 
 /** a requested byte range, `[first, last]` */

@@ -84,15 +84,6 @@ const coreBlobs = (
 	return blobs;
 };
 
-/**
- * every terrain layer texture, which every splat page draws from all of; pinned when the first splat page
- * arrives rather than at load, since only ground within the splat pages' reach uses them (tens of MB)
- */
-const terrainLayerBlobs = (pkg: Pick<ViewerPackage, 'manifest'>): number[] => {
-	const splat = pkg.manifest.terrain?.splat ?? null;
-	return splat === null ? [] : [...new Set([...splat.diffuse, ...splat.normal])];
-};
-
 /** what the level list needs */
 export interface LevelEntry {
 	id: string;
@@ -133,6 +124,8 @@ export interface SceneDeps {
 	waterLevels: WaterLevels;
 	/** the streamed content budget, bytes */
 	budgetBytes: number;
+	/** the longest side a texture's finest streamed level may have, texels; 0 for full resolution */
+	maxTexels: number;
 }
 
 /**
@@ -150,9 +143,9 @@ export const openScene = (pkg: ViewerPackage, deps: SceneDeps): LoadedScene => {
 	const manifest = pkg.manifest;
 	const tree = buildTileTree(manifest, pkg.tree);
 	const textures = new TextureStore(deps.device, pkg.textures, { bc: deps.bc });
+	textures.maxTexels = deps.maxTexels;
 	const particles = new ParticleField(pkg.particles, instances);
 	const rowKinds = instanceRowKinds(tree, pkg.tree.global);
-	let layersPinned = false;
 	const stream: StreamManager = new StreamManager(
 		pkg,
 		deps.pool,
@@ -167,11 +160,11 @@ export const openScene = (pkg: ViewerPackage, deps: SceneDeps): LoadedScene => {
 			},
 			splat: {
 				upload: (_blob, decoded) => {
-					if (!layersPinned && terrain.surfaces) {
-						layersPinned = true;
-						stream.pin(terrainLayerBlobs(pkg));
+					const page = terrain.uploadSplat(decoded);
+					if (page !== null) {
+						stream.pin(page.layerBlobs);
 					}
-					return terrain.uploadSplat(decoded);
+					return page;
 				},
 				release: (_blob, resident) => terrain.releaseSplat(resident),
 			},

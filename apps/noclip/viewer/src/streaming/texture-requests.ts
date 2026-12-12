@@ -1,6 +1,6 @@
 import type { ReadyTexture } from '@endfield/noclip-format/textures';
 
-import type { TextureBinding, TextureStore } from '../render/textures/texture-store.ts';
+import { type TextureBinding, type TextureStore, canSynthesizeMips } from '../render/textures/texture-store.ts';
 
 import type { StreamManager } from './stream-manager.ts';
 
@@ -8,27 +8,62 @@ import type { StreamManager } from './stream-manager.ts';
 export type TextureStream = Pick<StreamManager, 'want' | 'markUsed' | 'isReady' | 'discard'>;
 
 /** what texture requests ask of the texture store */
-export type RequestedTextures = Pick<TextureStore, 'streamable' | 'integrated' | 'waiting' | 'blendsLevels'>;
+export type RequestedTextures = Pick<
+	TextureStore,
+	'streamable' | 'integrated' | 'waiting' | 'blendsLevels'
+> & { readonly maxTexels: number };
 
 /** how a texture is bound */
 export type TextureKind = '2d' | 'cube' | '2d-array' | '3d';
 
 /**
- * requests a texture's pieces down to the piece holding `level`, all at once and coarse first, and keeps the
- * integrated ones in use. a piece that arrives before a coarser one waits in the store, so the levels the
- * view needs take one round trip rather than one per piece; a texture's pieces mostly sit side by side in one
- * archive, so they're usually read together too
+ * requests pieces coarse first through the target level and keeps the integrated ones in use. a piece
+ * arriving before a coarser one waits in the store, so the levels the view needs take one round trip rather
+ * than one per piece; a texture's pieces mostly sit side by side in one archive, so they're usually read
+ * together too
  */
 const requestPieces = (
 	stream: TextureStream,
 	textures: RequestedTextures,
 	id: number,
 	entry: ReadyTexture,
-	level: number,
+	requested: number,
 	priority: number,
 ): void => {
 	const pieces = entry.pieces;
 	const integrated = textures.integrated(id);
+	// mip dimensions round down. always fetch the tail, even for single-level sky textures.
+	const cap = textures.maxTexels;
+	let level = requested;
+	if (cap > 0) {
+		const side = Math.max(entry.width, entry.height);
+		while (level + 1 < entry.mipCount && side >> level > cap) {
+			level++;
+		}
+	}
+	if (canSynthesizeMips(entry) && pieces.length > 1) {
+		for (let i = 0; i < integrated; i++) {
+			const blob = pieces[i].blob;
+			if (stream.isReady(blob)) {
+				stream.markUsed(blob);
+			}
+		}
+		let targetIdx = pieces.length - 1;
+		for (let i = 0; i < pieces.length; i++) {
+			if (pieces[i].firstLevel <= level) {
+				targetIdx = i;
+				break;
+			}
+		}
+		if (targetIdx >= integrated) {
+			const blob = pieces[targetIdx].blob;
+			if (stream.isReady(blob) && !textures.waiting(id, targetIdx)) {
+				stream.discard(blob);
+			}
+			stream.want(blob, priority / (1 + targetIdx));
+		}
+		return;
+	}
 	for (let i = 0; i < pieces.length; i++) {
 		const piece = pieces[i];
 		const blob = piece.blob;
@@ -226,7 +261,7 @@ export class TextureRequests {
 	}
 
 	/**
-	 * requests every level of a texture, as {@link streamWholeTexture} does
+	 * requests all levels allowed by the texture cap, as {@link streamWholeTexture} does
 	 *
 	 * @param id texture id, or `null` for none
 	 * @param kind the kind it's bound as
@@ -253,7 +288,7 @@ export interface StreamedTexture {
 }
 
 /**
- * requests every level of a texture (sky and water textures, which aren't picked by screen size).
+ * requests all levels allowed by the texture cap (sky and water aren't picked by screen size).
  *
  * @param request the stream, the texture store, the texture id (or `null` for none), the kind it's bound as
  *   and the priority

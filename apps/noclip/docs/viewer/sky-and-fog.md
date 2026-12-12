@@ -17,6 +17,9 @@ renders 15–20 sRGB levels brighter than in-game; Wuling City's matches.
 the cloud panorama draws in the celestial pass ([beyond the atmosphere](#beyond-the-atmosphere))
 with authored contrast/rotation, raw tint, `cloudFadeAlpha` always used (one of the game's two
 paths), and no cloud flow (static).
+looking entirely below the horizon defers the panorama download until the view tilts up, except
+when a star field can depend on the celestial pass staying active. the `clouds` debug view still
+requests the original panorama in every direction. cloud shadows stream independently.
 
 ## sun disc
 
@@ -36,6 +39,8 @@ in the same pass to preserve the
 - **sky planets**: swaps right and forward vectors into the shader, matching the game. divergences:
   always additive regardless of `_BlendMode`, omits global colour adjustment on the first slot, and
   does not thin stars behind rings.
+  a planet wholly behind the camera defers its textures until its disc, atmosphere or outer ring
+  can reach the forward hemisphere. turning towards it requests the original texture levels.
 - **omitted**: the moon's sky-wide ring and the aurora.
 
 sky planets have not been checked against an in-game shot.

@@ -71,6 +71,8 @@ export const BlobCodec = {
 	None: 0,
 	/** a single zstd frame */
 	Zstd: 1,
+	/** AVIF-encoded RGBA8 texture piece container; see `avif-texture` */
+	Avif: 2,
 } as const;
 
 export type BlobCodec = (typeof BlobCodec)[keyof typeof BlobCodec];

@@ -1,3 +1,4 @@
+import { generateRgbaMipChain } from '@endfield/noclip-format/avif-texture';
 import type { TextureTable } from '@endfield/noclip-format/texture-table';
 import { type ReadyTexture, TEXTURE_FORMATS, textureLevelLayout } from '@endfield/noclip-format/textures';
 
@@ -32,6 +33,8 @@ interface TextureState {
 	top: number;
 	/** pieces integrated, counted from the tail; the GPU texture may still hold finer released levels */
 	integrated: number;
+	/** piece indices currently uploaded by the stream (omitting locally synthesized skipped mips) */
+	residentPieces: Set<number>;
 	/** decoded pieces waiting for a coarser one, by piece index */
 	waiting: Map<number, Uint8Array<ArrayBuffer>>;
 	/** bumped whenever the GPU texture changes */
@@ -58,6 +61,10 @@ const viewDimension = (kind: ReadyTexture['kind']): GPUTextureViewDimension => {
 };
 
 const blockAligned = (value: number, block: number): number => Math.ceil(value / block) * block;
+
+/** whether missing intermediate mip pieces can be synthesized locally from a finer arrived piece */
+export const canSynthesizeMips = (entry: ReadyTexture): boolean =>
+	(entry.format === 'rgba8unorm' || entry.format === 'rgba8unorm-srgb') && entry.kind !== '3d';
 
 /**
  * texture residency for one package; integrated mips must form a contiguous run down to 1×1. binding versions
@@ -86,6 +93,8 @@ export class TextureStore {
 	bytes = 0;
 	/** bumped whenever any texture's binding changes, so users can keep what they derived from bindings */
 	version = 0;
+	/** target longest mip side for new requests; 0 disables the limit */
+	maxTexels = 0;
 	/** by texture id: the {@link version} its binding last changed at (-1 before first change) */
 	#changed: Int32Array;
 	/** by texture id: {@link blendsLevels} (-1 unknown, 0 nearest, 1 linear) */
@@ -220,6 +229,27 @@ export class TextureStore {
 		for (const ref of this.#pieces.get(blob) ?? []) {
 			const state = this.#state(ref.texture);
 			this.#shrink(state);
+			state.residentPieces.add(ref.index);
+			if (ref.index < state.integrated) {
+				continue;
+			}
+			if (ref.index > state.integrated && canSynthesizeMips(state.entry)) {
+				this.#integrateDirectJump(state, ref.index, data);
+				// integrate any even finer pieces that were already waiting above the jumped piece
+				const ready: Uint8Array<ArrayBuffer>[] = [];
+				for (let index = state.integrated; ; index++) {
+					const next = state.waiting.get(index);
+					if (next === undefined) {
+						break;
+					}
+					state.waiting.delete(index);
+					ready.push(next);
+				}
+				if (ready.length > 0) {
+					this.#integrate(state, ready);
+				}
+				continue;
+			}
 			state.waiting.set(ref.index, data);
 			// every piece that can integrate now, into one GPU texture
 			const ready: Uint8Array<ArrayBuffer>[] = [];
@@ -259,10 +289,19 @@ export class TextureStore {
 				continue;
 			}
 			state.waiting.delete(ref.index);
-			// finer integrated pieces lose their levels too
-			state.integrated = Math.min(state.integrated, ref.index);
-			this.#integrated[ref.texture] = state.integrated;
-			this.#released.add(state);
+			state.residentPieces.delete(ref.index);
+			// finer integrated pieces lose their levels too; drop back to highest remaining resident piece below it
+			if (ref.index < state.integrated) {
+				let highest = -1;
+				for (const idx of state.residentPieces) {
+					if (idx < ref.index && idx > highest) {
+						highest = idx;
+					}
+				}
+				state.integrated = highest + 1;
+				this.#integrated[ref.texture] = state.integrated;
+				this.#released.add(state);
+			}
 		}
 	}
 
@@ -322,6 +361,7 @@ export class TextureStore {
 				binding: null,
 				top: entry.mipCount,
 				integrated: 0,
+				residentPieces: new Set(),
 				waiting: new Map(),
 				version: 0,
 				sampler: sampler(this.#device, this.#table.samplers[entry.sampler]),
@@ -407,6 +447,53 @@ export class TextureStore {
 			bytes += textureLevelLayout(entry, level).byteLength;
 		}
 		return bytes;
+	}
+
+	/** integrates a finer `rgba8` piece directly, synthesizing any skipped intermediate mip levels down to `state.top` */
+	#integrateDirectJump(state: TextureState, pieceIndex: number, data: Uint8Array<ArrayBuffer>): void {
+		const piece = state.entry.pieces[pieceIndex];
+		const top = piece.firstLevel;
+		const gapLevels = state.top - top;
+		if (gapLevels <= 0) {
+			state.integrated = Math.max(state.integrated, pieceIndex + 1);
+			this.#integrated[state.id] = state.integrated;
+			return;
+		}
+		const topLayout = textureLevelLayout(state.entry, top);
+		const mipData =
+			gapLevels > piece.levelCount
+				? generateRgbaMipChain(
+						data.subarray(0, topLayout.byteLength),
+						topLayout.width,
+						topLayout.height,
+						topLayout.depthOrArrayLayers,
+						gapLevels,
+						state.entry.format === 'rgba8unorm-srgb',
+					)
+				: data;
+		const next = this.#create(state, top);
+		this.#replace(state, next, top);
+		const info = TEXTURE_FORMATS[state.entry.format];
+		const writes: TexelWrite[] = [];
+		let at = 0;
+		for (let level = top; level < top + gapLevels; level++) {
+			const layout = textureLevelLayout(state.entry, level);
+			writes.push({
+				destination: { texture: next, mipLevel: level - top },
+				data: mipData.subarray(at, at + layout.byteLength),
+				bytesPerRow: layout.bytesPerRow,
+				rowsPerImage: layout.rowsPerImage,
+				size: [
+					blockAligned(layout.width, info.blockWidth),
+					blockAligned(layout.height, info.blockHeight),
+					layout.depthOrArrayLayers,
+				],
+			});
+			at += layout.byteLength;
+		}
+		state.integrated = pieceIndex + 1;
+		this.#integrated[state.id] = state.integrated;
+		writeTexturesStaged(this.#device, writes);
 	}
 
 	/** integrates the next pieces in order, allocating the GPU texture once for all of them */

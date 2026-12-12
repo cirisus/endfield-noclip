@@ -26,7 +26,7 @@ const entry: ReadyTexture = {
 };
 
 /** @returns requests over one texture, and the finest level a call asked for */
-const requests = ({ blends }: { blends: boolean }) => {
+const requests = ({ blends, maxTexels = 0 }: { blends: boolean; maxTexels?: number }, texture = entry) => {
 	const wanted: number[] = [];
 	const made = new TextureRequests(
 		{
@@ -39,14 +39,15 @@ const requests = ({ blends }: { blends: boolean }) => {
 			discard: () => {},
 		},
 		{
-			streamable: () => entry,
+			streamable: () => texture,
 			integrated: () => 0,
 			waiting: () => false,
 			blendsLevels: () => blends,
+			maxTexels,
 		},
 	);
 	const finest = (): number => {
-		const level = Math.min(...wanted.map((blob) => entry.pieces[blob - 100].firstLevel));
+		const level = Math.min(...wanted.map((blob) => texture.pieces[blob - 100].firstLevel));
 		wanted.length = 0;
 		return level;
 	};
@@ -84,5 +85,47 @@ it('gives an unseen material coarse levels only', () => {
 	assert.equal(finest(), 3);
 	// two levels short of what a small one asks for
 	made.forUnseen(0, 64, 1, 1);
+	assert.equal(finest(), 5);
+});
+
+it('stops at the finest level a texel cap allows, whatever the view asks for', () => {
+	// a 2048² texture under a 128 px cap: the finest allowed level is 4 (128 texels a side)
+	const capped = requests({ blends: false, maxTexels: 128 });
+	capped.made.forFootprint(0, 44, 1, 0, 1);
+	assert.equal(capped.finest(), 4);
+	// a use filling a million pixels asks for the top level, and the cap still holds
+	capped.made.forPixels(0, 1e6, 1, 1);
+	assert.equal(capped.finest(), 4);
+	// an unseen material would otherwise stop at 256 px
+	capped.made.forUnseen(0, 4096, 1, 1);
+	assert.equal(capped.finest(), 4);
+	// a texture already inside the cap streams to its top level
+	const small = requests({ blends: false, maxTexels: 4096 });
+	small.made.forFootprint(0, 44, 1, 0, 1);
+	assert.equal(small.finest(), 0);
+	// no cap at all keeps the footprint's own answer
+	const uncapped = requests({ blends: false, maxTexels: 0 });
+	uncapped.made.forFootprint(0, 44, 1, 0, 1);
+	assert.equal(uncapped.finest(), 0);
+});
+
+it('still streams a single-level sky texture larger than the cap', () => {
+	const { made, finest } = requests(
+		{ blends: true, maxTexels: 96 },
+		{
+			...entry,
+			mipCount: 1,
+			pieces: [{ blob: 100, firstLevel: 0, levelCount: 1 }],
+		},
+	);
+	made.whole(0, '2d', 1);
+	assert.equal(finest(), 0);
+});
+
+it('rounds odd mip dimensions down and never refines past a coarser view request', () => {
+	const { made, finest } = requests({ blends: true, maxTexels: 128 }, { ...entry, width: 2049 });
+	made.whole(0, '2d', 1);
+	assert.equal(finest(), 4);
+	made.forPixels(0, 32, 1, 1);
 	assert.equal(finest(), 5);
 });

@@ -184,6 +184,12 @@ export class Traversal {
 			{
 				environment,
 				celestial,
+				forward: camera.forward(),
+				// jitter stays within half a pixel, so no sample crosses the continuous top edge.
+				// a bound cloud can also keep a stars-only celestial pass active below the horizon.
+				panorama:
+					settings.post.debugView === 'clouds' ||
+					(settings.post.sky && (camera.pitch + camera.fovY / 2 >= -1e-5 || celestial.stars !== null)),
 				flowNoise: options.flowNoise,
 				rain: input.look.rain,
 				snow: input.look.snow,

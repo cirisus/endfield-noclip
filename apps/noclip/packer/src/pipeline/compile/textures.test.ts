@@ -117,6 +117,27 @@ describe('convertTexture', () => {
 		assert.equal(point.entry.sampler.maxAnisotropy, 1);
 	});
 
+	it('preserves every referenced slice at every mip when trimming an array, including its tail', () => {
+		const levels = bc7Levels(512, 3);
+		for (const data of levels) {
+			for (let i = 0; i < 3; i++) {
+				data.fill(i + 10, (i * data.length) / 3, ((i + 1) * data.length) / 3);
+			}
+		}
+		const input = texture({ kind: '2d-array', width: 512, height: 512, layers: 3, levels });
+		const trimmed = convertTexture(input, 2);
+		assert.equal(trimmed.entry.depthOrArrayLayers, 2);
+		assert.equal(trimmed.entry.mipCount, levels.length);
+		for (const piece of trimmed.pieces) {
+			const kept = levels
+				.slice(piece.firstLevel, piece.firstLevel + piece.levelCount)
+				.map((data) => data.subarray(0, (data.length * 2) / 3));
+			assert.deepEqual(Buffer.from(piece.data), Buffer.concat(kept));
+		}
+		assert.equal(convertTexture(input, 3).contentKey, convertTexture(input).contentKey);
+		assert.notEqual(trimmed.contentKey, convertTexture(input).contentKey);
+	});
+
 	it('rejects levels that don’t match the layout and formats WebGPU lacks', () => {
 		const levels = bc7Levels(2048);
 		levels[3] = levels[3].subarray(1);

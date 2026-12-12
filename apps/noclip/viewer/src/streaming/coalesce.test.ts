@@ -48,3 +48,26 @@ it('resets what was taken between calls', () => {
 	assert.equal(c.reads([0], [1], () => true, 8).length, 1);
 	assert.equal(c.reads([0], [1], () => true, 8).length, 1);
 });
+
+it('never reads across an exact range, even when it is not queued', () => {
+	const c = coalescer([
+		{ archive: 1, start: 0, end: 10 },
+		{ archive: 1, start: 10, end: 20, exact: true },
+		{ archive: 1, start: 20, end: 30 },
+	]);
+	assert.deepEqual(
+		c.reads([0, 2], [1, 2], (blob) => blob !== 1, 8),
+		[
+			{ members: [2], start: 20, end: 30 },
+			{ members: [0], start: 0, end: 10 },
+		],
+	);
+	assert.deepEqual(
+		c.reads([0, 1, 2], [1, 3, 2], () => true, 8),
+		[
+			{ members: [1], start: 10, end: 20 },
+			{ members: [2], start: 20, end: 30 },
+			{ members: [0], start: 0, end: 10 },
+		],
+	);
+});

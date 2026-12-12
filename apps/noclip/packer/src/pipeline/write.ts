@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { constants, createBrotliCompress } from 'node:zlib';
 
 import { zstd } from '@endfield/install/util/zstd';
 import { encodeBlobTable } from '@endfield/noclip-format/blob-table';
 import {
 	type ArchiveInfo,
 	CORE_ARCHIVE,
+	CORE_BROTLI,
 	CORE_PATHS,
 	type PackageManifest,
 } from '@endfield/noclip-format/manifest';
@@ -100,6 +105,11 @@ export const writePackage = async (
 		{ path: CORE_PATHS.manifest, data: await jsonTable(complete) },
 		...finished,
 	]);
+	await pipeline(
+		createReadStream(join(dir, CORE_ARCHIVE)),
+		createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }),
+		createWriteStream(join(dir, CORE_BROTLI)),
+	);
 	return {
 		coreMembers: Object.fromEntries(finished.map(({ path, data }) => [path, data.length])),
 		archives: [core, ...written.values()].map(({ name, size, headerLength, members: count, reused }) => ({

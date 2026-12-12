@@ -18,7 +18,7 @@ import type { Vec3, Vec4 } from '@endfield/noclip-format/values';
 
 import { linearRgb } from '../math/color.ts';
 import { times3Columns } from '../math/mat3.ts';
-import { normalize } from '../math/vec3.ts';
+import { dot, normalize } from '../math/vec3.ts';
 
 import { exposedSunIntensity, type SunDirections, towardsEffectLight, towardsLight } from './sun.ts';
 
@@ -385,23 +385,57 @@ export const CELESTIAL_TEXTURE_SLOTS = [
 /** a texture the celestial layer binds */
 export type CelestialTextureSlot = (typeof CELESTIAL_TEXTURE_SLOTS)[number];
 
+// even jittered sky rays point into the forward hemisphere. bound the entire sky body there,
+// including its atmosphere shell and outer ring, before ruling out all its texture samples.
+const forwardSkyTextures = (
+	planet: SkyPlanetLook | null,
+	forward: Vec3,
+): SkyPlanetLook['textures'] | null => {
+	if (planet === null) {
+		return null;
+	}
+	let radius = planet.radius;
+	if (planet.atmosphere !== null) {
+		radius = Math.max(
+			radius,
+			(planet.atmosphere.planetRadius + planet.atmosphere.height) / planet.atmosphere.distance,
+		);
+	}
+	if (planet.ring[1] !== 0) {
+		// the shader maps failed ring intersections to radius zero.
+		if (planet.ring[2] > 0) {
+			return planet.textures;
+		}
+		radius = Math.max(radius, (1 - planet.ring[2]) / planet.ring[1]);
+	}
+	return dot(planet.center, forward) < -radius - 1e-5 ? null : planet.textures;
+};
+
 /**
  * @param look what to draw beyond the atmosphere
+ * @param forward camera's unit forward direction in the same frame as the sky
  * @returns each slot's texture-table id, or `null` for none
  */
-export const celestialTextures = (look: CelestialLook): Record<CelestialTextureSlot, number | null> => ({
-	nebula: look.nebula?.texture ?? null,
-	rayBase: look.ray?.textures.base ?? null,
-	rayRsm: look.ray?.textures.rsm ?? null,
-	rayClouds: look.ray?.textures.clouds ?? null,
-	rayLut: look.ray?.textures.lut ?? null,
-	sky0Main: look.sky[0]?.textures.main ?? null,
-	sky0Emissive: look.sky[0]?.textures.emissive ?? null,
-	sky0Ring: look.sky[0]?.textures.ring ?? null,
-	sky1Main: look.sky[1]?.textures.main ?? null,
-	sky1Emissive: look.sky[1]?.textures.emissive ?? null,
-	sky1Ring: look.sky[1]?.textures.ring ?? null,
-	starDensity: look.stars?.densityTexture ?? null,
-});
+export const celestialTextures = (
+	look: CelestialLook,
+	forward: Vec3,
+): Record<CelestialTextureSlot, number | null> => {
+	const first = forwardSkyTextures(look.sky[0], forward);
+	const second = forwardSkyTextures(look.sky[1], forward);
+	return {
+		nebula: look.nebula?.texture ?? null,
+		rayBase: look.ray?.textures.base ?? null,
+		rayRsm: look.ray?.textures.rsm ?? null,
+		rayClouds: look.ray?.textures.clouds ?? null,
+		rayLut: look.ray?.textures.lut ?? null,
+		sky0Main: first?.main ?? null,
+		sky0Emissive: first?.emissive ?? null,
+		sky0Ring: first?.ring ?? null,
+		sky1Main: second?.main ?? null,
+		sky1Emissive: second?.emissive ?? null,
+		sky1Ring: second?.ring ?? null,
+		starDensity: look.stars?.densityTexture ?? null,
+	};
+};
 
 // #endregion

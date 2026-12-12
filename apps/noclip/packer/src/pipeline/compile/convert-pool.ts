@@ -48,7 +48,7 @@ export type ConvertJob =
 			vat: VatBake | null;
 			zstdLevel: number;
 	  }
-	| { kind: 'texture'; locator: ObjectLocator; zstdLevel: number };
+	| { kind: 'texture'; locator: ObjectLocator; zstdLevel: number; arrayLayers?: number | undefined };
 
 /** a converted asset; its blobs are in the blob directory */
 export type ConvertOutput =

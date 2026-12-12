@@ -9,7 +9,7 @@ import type {
 	StarConfig,
 } from '@endfield/noclip-format/environment';
 
-import { type CelestialInput, celestialLook } from './celestial-look.ts';
+import { type CelestialInput, celestialLook, celestialTextures } from './celestial-look.ts';
 
 const skyMaterial = (overrides: Partial<SkyPlanetMaterial>): SkyPlanetMaterial => ({
 	mainTexture: null,
@@ -105,6 +105,19 @@ const celestial = (overrides: Partial<CelestialConfig>): CelestialConfig => ({
 });
 
 describe('celestialLook', () => {
+	it('requests the original sky map on turning, including when only its ring or atmosphere reaches the view', () => {
+		const config = skyPlanet(true);
+		const textures = () => celestialLook({ celestial: celestial({ planetConfig: config }) });
+		assert.equal(celestialTextures(textures(), [0, -1, 0]).sky0Main, null);
+		assert.equal(celestialTextures(textures(), [0, 1, 0]).sky0Main, 1);
+		config.ring.outerRadius = 6000;
+		assert.equal(celestialTextures(textures(), [0, -1, 0]).sky0Main, 1);
+		config.enableRing = false;
+		config.enableAtmosphere = true;
+		config.atmosphere.atmosphereHeight = 900;
+		assert.equal(celestialTextures(textures(), [0, -1, 0]).sky0Main, 1);
+	});
+
 	it('draws only the sky planets the phase puts in the sky dome', () => {
 		const look = celestialLook({ celestial: celestial({}) });
 		assert.notEqual(look.sky[0], null);

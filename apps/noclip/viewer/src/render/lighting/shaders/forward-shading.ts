@@ -171,6 +171,9 @@ export const shadeSurfaceForward = tgpu.fn(
 	if (debugView === d.u32(6)) {
 		return d.vec3f(std.dot(s.albedo, LUMINANCE_ROUNDED.$));
 	}
+	if (debugView === d.u32(7)) {
+		return d.vec3f(std.clamp(1 / std.max(std.length(std.sub(worldPos, frame.eye.xyz)), 1), 0, 1));
+	}
 	return std.add(std.add(direct, ambient), s.emission);
 });
 

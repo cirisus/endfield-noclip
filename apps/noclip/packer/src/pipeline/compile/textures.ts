@@ -34,10 +34,11 @@ export interface ConvertedTexture {
 
 /**
  * @param texture a decoded texture
+ * @param arrayLayers optional positive integer count of leading slices covering every 2D-array use
  * @returns its package form
  * @throws {FormatError} if WebGPU has no equivalent format or the level sizes don't match the layout
  */
-export const convertTexture = (texture: DecodedTexture): ConvertedTexture => {
+export const convertTexture = (texture: DecodedTexture, arrayLayers?: number): ConvertedTexture => {
 	const format = ktx2FormatInfo(texture.vkFormat)?.gpuFormat;
 	if (format === undefined) {
 		throw new FormatError(`texture ${texture.name}: ${texture.format.name} has no WebGPU format`);
@@ -59,9 +60,15 @@ export const convertTexture = (texture: DecodedTexture): ConvertedTexture => {
 			);
 		}
 	}
-	const pieces = splitLevels(texture.levels);
+	let levels = texture.levels;
+	if (texture.kind === '2d-array' && arrayLayers !== undefined && arrayLayers < texture.layers) {
+		// slice each level before tail packing: each mip, including a sub-block-sized one, has all its layers.
+		entry.depthOrArrayLayers = arrayLayers;
+		levels = levels.map((data, level) => data.subarray(0, textureLevelByteLength(entry, level)));
+	}
+	const pieces = splitLevels(levels);
 	const hash = createHash('sha256').update(JSON.stringify(entry));
-	for (const level of texture.levels) {
+	for (const level of levels) {
 		hash.update(level);
 	}
 	const approximations: string[] = [];

@@ -86,8 +86,10 @@ bound; see [terrain](../../../../docs/game-data/terrain.md)).
 - each visited node requests its surface page at the same priority and shades from the finest
   resident surface page at or above it.
 - leaves within `DETAIL_DISTANCE` (160 m) also request their splat page for
-  [close-up layers](terrain.md#close-up-layers) (pinning all layer textures when the first splat
-  page arrives). `terrainSurface` and `terrainSplat` toggle them; neither loads without BC support.
+  [close-up layers](terrain.md#close-up-layers). each resident page pins the diffuse and normal
+  blobs named by its cells, not the entire map's layer palette. it draws baked terrain until all
+  its own layers are ready. `terrainSurface` and `terrainSplat` toggle the pages; neither loads
+  without BC support.
 
 ## per-instance LOD
 
@@ -167,6 +169,10 @@ writes indirect draw arguments, skipping empty shadow layers.
   - **screen size × UV tiling** (~1 texel/pixel across largest on-screen use) for glass, scene
     effects, cast-only buckets, parallax, and layer slots;
   - **whole texture** for sky, water, and 3D effect textures.
+- `maxTexels` (texture cap, default 0 = off) limits the longest side requested through these paths.
+  it never skips the coarsest piece: a packed tail can include finer levels, and a single-level
+  texture such as a sky panorama still loads at full size. lowering the cap does not immediately
+  evict resident detail.
 
 ### mip feedback
 
@@ -209,9 +215,13 @@ failed shard reads retry twice from `idle` to tolerate transient empty dev-serve
 - **wanting.** traversal marks wanted blobs with priority every frame. wanted resident blobs count
   as used even while a coarser stand-in draws, preventing eviction during refinement.
 - **pinning.** core heights, core instances (coarse terrain, HLODs, global scenery), and core
-  surfaces (if BC supported) are pinned at load. terrain layer textures pin when the first splat
-  page arrives (saving tens of MB on overviews). pinned blobs load from memory, upload first, and
-  never evict. pinned heights stay on the CPU for ground-height queries.
+  surfaces (if BC supported) are pinned at load. terrain layers pin on first use by a splat page
+  and stay resident until the package closes. pinned heights stay on the CPU for ground queries.
+- **blob cache.** same-origin HTTP packages reuse the stored bytes of all streamed blobs across
+  evictions and reloads. geometry, terrain, irradiance and textures share one 512 MiB IndexedDB
+  budget. keys include the content-named archive URL, size and exact blob range. hits need no
+  network request; adjacent misses can share one read across up to 15 alignment bytes. `core.czar`
+  is still revalidated. local folders and cross-origin URLs bypass persistent storage.
 - **fetching.** max 32 range reads in flight (3× faster than 8 on Wuling; 64 or wider coalescing
   gains little). queued blobs seed reads by priority and coalesce same-archive neighbours (gap ≤ 64
   KiB, span ≤ 2 MiB, ≤ 96 blobs). up to 32 reads (≤ 2 MiB total, always ≥ 1 full read) bundle into

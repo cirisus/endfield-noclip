@@ -3,7 +3,7 @@ import { it } from 'node:test';
 
 import { CORE_ARCHIVE } from '@endfield/noclip-format/manifest';
 
-import { fileListSource, PackageChangedError, parseByteRanges } from './package-source.ts';
+import { fileListSource, httpSource, PackageChangedError, parseByteRanges } from './package-source.ts';
 
 /** a file as a directory input lists it (Node's `File` has no `webkitRelativePath`) */
 const picked = (bytes: Uint8Array<ArrayBuffer>, name: string): File =>
@@ -60,4 +60,21 @@ it('splits a multipart/byteranges body by its parts’ content ranges', () => {
 		],
 	);
 	assert.throws(() => parseByteRanges(body.subarray(0, body.length - 12).slice(), 'b'), /malformed/);
+});
+
+it('reads adjacent misses once and keeps the aligned byte slices independently transferable', async () => {
+	const source = httpSource('/packages/test/');
+	const spans: number[][] = [];
+	source.readRange = async (_path, { offset, length }) => {
+		spans.push([offset, length]);
+		return Uint8Array.from({ length }, (_, i) => offset + i);
+	};
+	const [a, b] = await source.readRanges('asset', [
+		{ offset: 16, length: 1, fileSize: 64 },
+		{ offset: 32, length: 3, fileSize: 64 },
+	]);
+	assert.deepEqual(spans, [[16, 19]]);
+	assert.deepEqual([...a], [16]);
+	a.buffer.transfer();
+	assert.deepEqual([...b], [32, 33, 34]);
 });

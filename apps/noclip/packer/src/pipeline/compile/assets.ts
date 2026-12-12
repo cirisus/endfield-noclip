@@ -113,6 +113,8 @@ export interface AssetConversionInput {
 export interface PlacedTexture {
 	ref: ObjectRef | LocatedObject;
 	place: Place;
+	/** number of leading 2D array layers this use needs; absent if unrestricted */
+	arrayLayers?: number;
 }
 
 /** a debug-index row: what an entry came from and why it failed */
@@ -222,7 +224,9 @@ export const convertAssets = async (input: AssetConversionInput): Promise<AssetC
 	const textureUses = new TextureUses();
 	const materials = await loadMaterials(input, jobs, textureUses);
 	const extraIndices = input.extraTextures.map((group) =>
-		group.map(({ ref, place }) => textureUses.use('locator' in ref ? ref : locatedObject(ref), place)),
+		group.map(({ ref, place, arrayLayers }) =>
+			textureUses.use('locator' in ref ? ref : locatedObject(ref), place, arrayLayers),
+		),
 	);
 	timer.end('materials');
 	// textures don't depend on geometry, so both share the worker pool; start geometry first so its initial
@@ -567,18 +571,24 @@ class ConvertJobs {
 
 /** texture objects in first-use order, each with a provisional id and the places of its uses */
 class TextureUses {
-	readonly objects: { key: string; locator: ObjectLocator; place: Place }[] = [];
+	readonly objects: { key: string; locator: ObjectLocator; place: Place; arrayLayers: number | undefined }[] =
+		[];
 	readonly #index = new Map<string, number>();
 
 	/** @returns the texture's provisional id */
-	use({ key, locator }: LocatedObject, place: Place): number {
+	use({ key, locator }: LocatedObject, place: Place, arrayLayers?: number): number {
 		let index = this.#index.get(key);
 		if (index === undefined) {
 			index = this.objects.length;
 			this.#index.set(key, index);
-			this.objects.push({ key, locator, place });
+			this.objects.push({ key, locator, place, arrayLayers });
 		} else {
-			this.objects[index].place = mergePlaces(this.objects[index].place, place);
+			const object = this.objects[index];
+			object.place = mergePlaces(object.place, place);
+			object.arrayLayers =
+				object.arrayLayers === undefined || arrayLayers === undefined
+					? undefined
+					: Math.max(object.arrayLayers, arrayLayers);
 		}
 		return index;
 	}
@@ -1056,7 +1066,12 @@ const startTextureJobs = (
 		inFlight,
 		(object) =>
 			jobs.run(
-				{ kind: 'texture', locator: object.locator, zstdLevel: input.textureZstdLevel },
+				{
+					kind: 'texture',
+					locator: object.locator,
+					zstdLevel: input.textureZstdLevel,
+					arrayLayers: object.arrayLayers,
+				},
 				object.locator.bundleIndex,
 			),
 		(result) => {

@@ -44,6 +44,7 @@ const OptionDirty = {
 	Visibility: 1 << 2,
 	Budget: 1 << 3,
 	Shadows: 1 << 4,
+	Texels: 1 << 5,
 } as const;
 
 /** the running viewer */
@@ -216,6 +217,7 @@ export class Viewer {
 			irradiance: renderer.irradiance,
 			waterLevels: this.#waterLevels,
 			budgetBytes: this.options.budgetMiB * 2 ** 20,
+			maxTexels: this.options.maxTexels,
 		});
 		this.scene = scene;
 		this.#unsubscribeSelector = this.#sceneState.subscribe('groups', (shown) =>
@@ -231,7 +233,15 @@ export class Viewer {
 		renderer.water.setTable(pkg.water);
 		this.#waterLevels.setVolumes(pkg.water.volumes);
 		renderer.lights.setLights(pkg.lights.lights);
-		renderer.reflectionProbes.setProbes(pkg.reflectionProbes.probes);
+		const probeFmt = pkg.reflectionProbes.probes.some((p) => {
+			const entry = pkg.textures.entry(p.texture);
+			return entry?.status === 'ready' && entry.format === 'rgb9e5ufloat';
+		})
+			? 'rgb9e5ufloat'
+			: 'bc6h-rgb-ufloat';
+		if (renderer.reflectionProbes.setProbes(pkg.reflectionProbes.probes, probeFmt)) {
+			renderer.bindings.rebuild();
+		}
 		this.#updateVisibility();
 		this.#waterLevels.settle();
 		this.#applyEnvironment();
@@ -647,6 +657,9 @@ export class Viewer {
 		if (patch.budgetMiB !== undefined) {
 			dirty |= OptionDirty.Budget;
 		}
+		if (patch.maxTexels !== undefined) {
+			dirty |= OptionDirty.Texels;
+		}
 		this.#dirtyOptions = dirty;
 		this.#dirty = true;
 		this.#emitState();
@@ -672,6 +685,9 @@ export class Viewer {
 		}
 		if ((dirty & OptionDirty.Budget) !== 0 && this.scene !== null) {
 			this.scene.stream.options.budgetBytes = this.options.budgetMiB * 2 ** 20;
+		}
+		if ((dirty & OptionDirty.Texels) !== 0 && this.scene !== null) {
+			this.scene.textures.maxTexels = this.options.maxTexels;
 		}
 		if ((dirty & OptionDirty.Shadows) !== 0) {
 			frame.shadowLayers.invalidate();

@@ -665,6 +665,22 @@ const planGlobal = async (
 			global.sectors.push({ x: sector.x, z: sector.z, texture });
 		}
 	}
+	if (
+		normalMaps !== null &&
+		normalMaps !== flowMap &&
+		normalMaps !== causticMap &&
+		normalMaps !== rainMap &&
+		!global.sectors.some((sector) => sector.texture === normalMaps)
+	) {
+		// cover every configuration, including hidden surfaces that scene controls can reveal later.
+		let last = 0;
+		for (const { values } of plan.table.configs) {
+			last = Math.max(last, values.smallWaveNormalType, values.largeWaveNormalType);
+		}
+		if (Number.isSafeInteger(last)) {
+			plan.textures[normalMaps].arrayLayers = last + 1;
+		}
+	}
 	return global;
 };
 

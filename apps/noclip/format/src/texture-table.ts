@@ -82,6 +82,7 @@ export const TEXTURE_FORMAT_CODES: readonly string[] = [
 	'r32float',
 	'rg32float',
 	'rgba32float',
+	'rgb9e5ufloat',
 ];
 
 const ADDRESS_MODES: readonly TextureSampler['addressModeU'][] = ['repeat', 'clamp-to-edge', 'mirror-repeat'];

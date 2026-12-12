@@ -1,9 +1,11 @@
 import { BlobKind } from '@endfield/noclip-format/blobs';
 import { CORE_ARCHIVE_INDEX } from '@endfield/noclip-format/manifest';
 
+import { openBlobCache, type BlobCache } from '../package/blob-cache.ts';
+import { readBlobRanges } from '../package/cached-blob-reads.ts';
 import { type DecodePool, SharedBytes } from '../package/decode-pool.ts';
 import type { Decoded } from '../package/decode-protocol.ts';
-import { PackageChangedError } from '../package/package-source.ts';
+import { type ByteRange, PackageChangedError } from '../package/package-source.ts';
 import type { ViewerPackage } from '../package/viewer-package.ts';
 import type { Resident } from '../render/core/resident.ts';
 
@@ -161,6 +163,8 @@ interface ShardRange {
 	start: number;
 	end: number;
 	path: string;
+	exact: boolean;
+	cacheKey: string | null;
 	/** the archive's size, which a read checks to notice a re-packed package */
 	archiveSize: number;
 }
@@ -185,6 +189,8 @@ export class StreamManager {
 	version = 0;
 
 	#package: ViewerPackage;
+	#blobCache?: Promise<BlobCache | null>;
+	#archiveKeys: (string | null)[];
 	#pool: DecodePool;
 	#handlers: ResidencyHandlers;
 	/** by blob index */
@@ -254,6 +260,7 @@ export class StreamManager {
 		this.#readyFlags = new Uint8Array(pkg.blobs.length);
 		this.#created = new Int32Array(pkg.blobs.length);
 		this.#ranges = Array.from({ length: pkg.blobs.length });
+		this.#archiveKeys = pkg.manifest.archives.map(({ name }) => pkg.source.archiveCacheKey?.(name) ?? null);
 		this.#coalescer = new BlobCoalescer(pkg.blobs.length, (blob) =>
 			pkg.blobs[blob].archive === CORE_ARCHIVE_INDEX ? null : this.#shardRange(blob),
 		);
@@ -601,10 +608,36 @@ export class StreamManager {
 		let range = this.#ranges[blob];
 		if (range === undefined) {
 			const { archive, path, start, length, archiveSize } = this.#package.blobRange(blob);
-			range = { archive, start, end: start + length, path, archiveSize };
+			const cacheKey = this.#archiveKeys[archive];
+			range = { archive, start, end: start + length, path, archiveSize, exact: cacheKey !== null, cacheKey };
 			this.#ranges[blob] = range;
 		}
 		return range;
+	}
+
+	/** cache hits use decode slots like network reads but do not count as downloads */
+	async #read(
+		shard: ShardRange,
+		ranges: ByteRange[],
+		signal: AbortSignal,
+	): Promise<Uint8Array<ArrayBuffer>[]> {
+		const fetchRanges = async (missing: readonly ByteRange[]): Promise<Uint8Array<ArrayBuffer>[]> => {
+			signal.throwIfAborted();
+			this.stats.requests++;
+			const parts = await this.#package.source.readRanges(shard.path, missing, signal);
+			for (const bytes of parts) {
+				this.stats.downloadedBytes += bytes.byteLength;
+			}
+			return parts;
+		};
+		if (shard.cacheKey !== null) {
+			this.#blobCache ??= openBlobCache();
+			const cache = await this.#blobCache;
+			if (cache !== null) {
+				return readBlobRanges({ cache, archive: shard.cacheKey, ranges, signal, fetchRanges });
+			}
+		}
+		return fetchRanges(ranges);
 	}
 
 	/** reads an archive's ranges in one request */
@@ -615,16 +648,13 @@ export class StreamManager {
 		const request = { items: members, abort: new AbortController() };
 		this.#inFlight.add(request);
 		this.#fetching += members.length;
-		this.stats.requests++;
-		this.#package.source
-			.readRanges(
-				shard.path,
-				reads.map(({ start, end }) => ({ offset: start, length: end - start, fileSize: shard.archiveSize })),
-				request.abort.signal,
-			)
+		this.#read(
+			shard,
+			reads.map(({ start, end }) => ({ offset: start, length: end - start, fileSize: shard.archiveSize })),
+			request.abort.signal,
+		)
 			.then((parts) => {
 				for (const [i, bytes] of parts.entries()) {
-					this.stats.downloadedBytes += bytes.byteLength;
 					const received = reads[i].members.filter((item) => item.state === 'fetching');
 					if (received.length === 0) {
 						continue;

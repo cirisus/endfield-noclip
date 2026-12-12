@@ -108,6 +108,7 @@ export const TEXTURE_FORMATS: Readonly<Record<string, TextureFormatInfo>> = {
 	r32float: texel(4),
 	rg32float: texel(8),
 	rgba32float: texel(16),
+	rgb9e5ufloat: texel(4),
 };
 
 /** how one mip level of a texture is laid out in its piece, in `GPUQueue.writeTexture` terms */

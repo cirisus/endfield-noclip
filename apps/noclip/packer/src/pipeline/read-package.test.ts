@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { brotliDecompressSync } from 'node:zlib';
 
 import { BlobKind } from '@endfield/noclip-format/blobs';
 import { DrawRole, encodeChains, encodeInstanceBlock, type Chain } from '@endfield/noclip-format/instances';
@@ -147,6 +148,10 @@ describe('PackedPackage', () => {
 					{ path: CORE_PATHS.tree, data: encodeTree(tree) },
 					{ path: CORE_PATHS.chains, data: encodeChains(chains) },
 				],
+			);
+			assert.deepEqual(
+				brotliDecompressSync(await readFile(join(dir, 'core.czar.br'))),
+				await readFile(join(dir, 'core.czar')),
 			);
 
 			await using pkg = await PackedPackage.open(dir);

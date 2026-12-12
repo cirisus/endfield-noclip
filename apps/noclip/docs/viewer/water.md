@@ -27,6 +27,8 @@ visibility group and a ready geometry entry.
 the wave-normal array, global flow map, and caustic map stream whole. near the camera, the 3×3
 high-res sector flow tiles around the eye stream into a GPU copy atlas and blend to `flowMap` over
 the outer 10 % of the window (matching the game). the rain map is packed but unbound.
+packing omits trailing wave-normal array slices that no packed water configuration can sample,
+unless another texture use needs them. slice indices, texel blocks, resolution and mips are unchanged.
 
 ## shading
 

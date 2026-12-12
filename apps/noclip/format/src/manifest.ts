@@ -31,6 +31,9 @@ export const PACKAGE_VERSION = 2;
 /** the archive every package has; the viewer opens it first */
 export const CORE_ARCHIVE = 'core.czar';
 
+/** optional HTTP Brotli representation of the core; not a second archive */
+export const CORE_BROTLI = `${CORE_ARCHIVE}.br`;
+
 /** index of {@link CORE_ARCHIVE} in {@link PackageManifest.archives} */
 export const CORE_ARCHIVE_INDEX = 0;
 

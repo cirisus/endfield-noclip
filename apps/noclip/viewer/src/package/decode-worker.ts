@@ -1,4 +1,13 @@
 import { AnimationKind, decodeAnimationBlob } from '@endfield/noclip-format/animation';
+import {
+	AvifChannelKind,
+	AvifTextureFlags,
+	AvifTextureMode,
+	decodeHdrLogRgbToRgb9e5,
+	generateRgbaMipChain,
+	parseAvifTexture,
+	rgbaMipChainBytes,
+} from '@endfield/noclip-format/avif-texture';
 import { BlobCodec } from '@endfield/noclip-format/blobs';
 import { decodeFoliageBlock } from '@endfield/noclip-format/foliage';
 import {
@@ -41,7 +50,129 @@ interface Unwrapped {
 	owned: boolean;
 }
 
-const unwrap = (request: DecodeRequest): Unwrapped => {
+let avifCanvas: OffscreenCanvas | null = null;
+let avifCtx: OffscreenCanvasRenderingContext2D | null = null;
+
+const decodeAvifPixels = async (avifBytes: Uint8Array, expectedW: number, expectedH: number): Promise<Uint8ClampedArray> => {
+	const copy = new Uint8Array(avifBytes.byteLength);
+	copy.set(avifBytes);
+	const bitmap = await createImageBitmap(new Blob([copy], { type: 'image/avif' }), {
+		colorSpaceConversion: 'none',
+		premultiplyAlpha: 'none',
+	});
+	try {
+		if (bitmap.width !== expectedW || bitmap.height !== expectedH) {
+			throw new Error(`avif decoded ${bitmap.width}×${bitmap.height}, expected ${expectedW}×${expectedH}`);
+		}
+		if (avifCanvas === null || avifCtx === null) {
+			avifCanvas = new OffscreenCanvas(expectedW, expectedH);
+			avifCtx = avifCanvas.getContext('2d', { willReadFrequently: true });
+		} else if (avifCanvas.width !== expectedW || avifCanvas.height !== expectedH) {
+			avifCanvas.width = expectedW;
+			avifCanvas.height = expectedH;
+		}
+		if (avifCtx === null) {
+			throw new Error('OffscreenCanvas 2D context unavailable for AVIF decode');
+		}
+		avifCtx.clearRect(0, 0, expectedW, expectedH);
+		avifCtx.drawImage(bitmap, 0, 0);
+		return avifCtx.getImageData(0, 0, expectedW, expectedH).data;
+	} finally {
+		bitmap.close();
+	}
+};
+
+const decodeAvifContainer = async (stored: Uint8Array, expectedRawLength: number): Promise<Uint8Array<ArrayBuffer>> => {
+	const parsed = parseAvifTexture(stored);
+	const generateMips = (parsed.flags & AvifTextureFlags.GenerateMips) !== 0;
+	const expectedTotal = rgbaMipChainBytes(parsed.width, parsed.height, parsed.slices, parsed.levelCount);
+	if (expectedTotal !== expectedRawLength) {
+		throw new Error(`avif rawLength ${expectedRawLength} mismatches layout ${expectedTotal}`);
+	}
+	const decodeOneLevel = async (levelIndex: number): Promise<Uint8Array<ArrayBuffer>> => {
+		const w = Math.max(1, parsed.width >> levelIndex);
+		const h = Math.max(1, parsed.height >> levelIndex);
+		const totalH = h * parsed.slices;
+		const pixels = w * totalH;
+		if (parsed.mode === AvifTextureMode.Rgba) {
+			const rgba = await decodeAvifPixels(parsed.levels[levelIndex], w, totalH);
+			const out = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength).slice();
+			if ((parsed.flags & AvifTextureFlags.OpaqueAlpha) !== 0) {
+				for (let i = 3; i < out.length; i += 4) {
+					out[i] = 255;
+				}
+			}
+			return out;
+		}
+		if (parsed.mode === AvifTextureMode.RgbPlusAlpha) {
+			const [rgbBytes, alphaBytes] = parsed.levels[levelIndex];
+			const [rgb, alpha] = await Promise.all([
+				decodeAvifPixels(rgbBytes, w, totalH),
+				decodeAvifPixels(alphaBytes, w, totalH),
+			]);
+			const out = new Uint8Array(pixels * 4);
+			for (let p = 0; p < pixels; p++) {
+				const i = p * 4;
+				out[i] = rgb[i];
+				out[i + 1] = rgb[i + 1];
+				out[i + 2] = rgb[i + 2];
+				out[i + 3] = alpha[i];
+			}
+			return out;
+		}
+		if (parsed.mode === AvifTextureMode.HdrLogRgb) {
+			const lvl = parsed.levels[levelIndex];
+			if (lvl.kind === 0) {
+				return decodeHdrLogRgbToRgb9e5(lvl.data, lvl.maxLog, pixels, 3);
+			}
+			const rgba = await decodeAvifPixels(lvl.data, w, totalH);
+			return decodeHdrLogRgbToRgb9e5(rgba, lvl.maxLog, pixels, 4);
+		}
+		const channels = parsed.levels[levelIndex];
+		const out = new Uint8Array(pixels * 4);
+		for (let c = 0; c < 4; c++) {
+			const ch = channels[c];
+			if (ch.kind === AvifChannelKind.Constant) {
+				for (let p = 0; p < pixels; p++) {
+					out[p * 4 + c] = ch.value;
+				}
+			} else {
+				// oxlint-disable-next-line eslint/no-await-in-loop -- reuses shared OffscreenCanvas sequentially
+				const gray = await decodeAvifPixels(ch.data, w, totalH);
+				for (let p = 0; p < pixels; p++) {
+					out[p * 4 + c] = gray[p * 4];
+				}
+			}
+		}
+		return out;
+	};
+
+	if (generateMips) {
+		const top = await decodeOneLevel(0);
+		return generateRgbaMipChain(
+			top,
+			parsed.width,
+			parsed.height,
+			parsed.slices,
+			parsed.levelCount,
+			parsed.mode === AvifTextureMode.RgbPlusAlpha,
+		);
+	}
+	if (parsed.levelCount === 1) {
+		return decodeOneLevel(0);
+	}
+	const combined = new Uint8Array(expectedTotal);
+	let at = 0;
+	for (let l = 0; l < parsed.levelCount; l++) {
+		// oxlint-disable-next-line eslint/no-await-in-loop -- sequential level decode
+		const levelBytes = await decodeOneLevel(l);
+		combined.set(levelBytes, at);
+		at += levelBytes.byteLength;
+	}
+	return combined;
+};
+
+const unwrapSync = (request: DecodeRequest): { kind: 'ready'; unwrapped: Unwrapped } | { kind: 'avif'; stored: Uint8Array } => {
 	const data = buffers.get(request.buffer);
 	if (request.last) {
 		buffers.delete(request.buffer);
@@ -52,10 +183,14 @@ const unwrap = (request: DecodeRequest): Unwrapped => {
 	const stored = new Uint8Array(data, request.offset, request.length);
 	switch (request.codec) {
 		case BlobCodec.None: {
-			return { raw: stored, owned: request.last };
+			return { kind: 'ready', unwrapped: { raw: stored, owned: request.last } };
 		}
 		case BlobCodec.Zstd: {
-			return { raw: decompressZstd(stored, request.rawLength), owned: true };
+			return { kind: 'ready', unwrapped: { raw: decompressZstd(stored, request.rawLength), owned: true } };
+		}
+		case BlobCodec.Avif: {
+			// copy out synchronously before awaiting async createImageBitmap so later buffer releases cannot detach it
+			return { kind: 'avif', stored: stored.slice() };
 		}
 		default: {
 			throw new Error(`unknown blob codec ${String(request.codec)}`);
@@ -365,8 +500,10 @@ const decodeSkin = (
 	};
 };
 
-const handle = (request: DecodeRequest): { response: DecodeResponse; transfer: Transferable[] } => {
-	const unwrapped = unwrap(request);
+const handle = (
+	request: DecodeRequest,
+	unwrapped: Unwrapped,
+): { response: DecodeResponse; transfer: Transferable[] } => {
 	const raw = unwrapped.raw;
 	switch (request.kind) {
 		case 'heights': {
@@ -522,9 +659,14 @@ const handle = (request: DecodeRequest): { response: DecodeResponse; transfer: T
 	}
 };
 
-const decode = (request: DecodeRequest): void => {
+const decode = async (request: DecodeRequest): Promise<void> => {
 	try {
-		const { response, transfer } = handle(request);
+		const step = unwrapSync(request);
+		const unwrapped: Unwrapped =
+			step.kind === 'ready'
+				? step.unwrapped
+				: { raw: await decodeAvifContainer(step.stored, request.rawLength), owned: true };
+		const { response, transfer } = handle(request, unwrapped);
 		// oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker posting to its owner
 		self.postMessage(response, { transfer });
 	} catch (err) {
@@ -561,7 +703,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerMessage>) => {
 			return;
 		}
 		case 'decode': {
-			decode(message.request);
+			void decode(message.request);
 			return;
 		}
 	}

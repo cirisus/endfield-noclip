@@ -1,4 +1,5 @@
 import type { RainConfig, SnowConfig, WeatherAssets } from '@endfield/noclip-format/environment';
+import type { Vec3 } from '@endfield/noclip-format/values';
 
 import { type CelestialLook, celestialTextures } from '../environment/celestial-look.ts';
 import type { Environment } from '../environment/environment.ts';
@@ -48,6 +49,8 @@ export const updateSkyTextures = (
 	look: {
 		environment: Environment;
 		celestial: CelestialLook;
+		forward: Vec3;
+		panorama: boolean;
 		flowNoise: boolean;
 		rain: RainConfig | null;
 		snow: SnowConfig | null;
@@ -60,11 +63,11 @@ export const updateSkyTextures = (
 	const whole = (id: number | null, kind: TextureKind): StreamedTexture | null =>
 		streamWholeTexture({ stream, textures, id, kind, priority: SKY_PRIORITY });
 
-	const cloud = whole(environment.cloud?.texture ?? null, '2d');
+	const cloud = look.panorama ? whole(environment.cloud?.texture ?? null, '2d') : null;
 	// the flow noise is one texture for the whole package, wanted only while an environment drifts
 	const flowNoise =
 		environment.heightFog.flowNoise === null || !look.flowNoise ? null : whole(source.flowNoise, '3d');
-	const celestialIds = celestialTextures(look.celestial);
+	const celestialIds = celestialTextures(look.celestial, look.forward);
 	targets.composer.setSkyTextures({
 		cloud: cloud?.binding ?? null,
 		flowNoise: flowNoise?.binding ?? null,

@@ -60,6 +60,8 @@ export interface ViewerOptions {
 	budgetMiB: number;
 	/** stream material textures this many mip levels coarser than the view needs (each quarters their memory) */
 	textureBias: number;
+	/** target longest mip side in texels; 0 disables the limit. the tail is always requested */
+	maxTexels: number;
 	/** render every frame instead of only on change (for measuring) */
 	continuous: boolean;
 	/** temporal antialiasing; off shows each frame as rendered */
@@ -130,6 +132,7 @@ export const DEFAULT_OPTIONS: ViewerOptions = {
 	outlineMetres: 60,
 	budgetMiB: 1536,
 	textureBias: 0,
+	maxTexels: 0,
 	continuous: false,
 	antialiasing: true,
 	renderScale: 1,

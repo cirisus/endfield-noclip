@@ -1,9 +1,14 @@
-import { CORE_ARCHIVE } from '@endfield/noclip-format/manifest';
+import { ARCHIVE_ID_LENGTH, CORE_ARCHIVE, CORE_BROTLI } from '@endfield/noclip-format/manifest';
 
 /** random access to a package's files by package-relative path */
 export interface PackageSource {
 	/** shown in the UI */
 	label: string;
+	/**
+	 * @param path package-relative archive path
+	 * @returns stable identity for local blob storage, or `null` for an ineligible archive
+	 */
+	archiveCacheKey?(path: string): string | null;
 	/**
 	 * @param path package-relative path, e.g. `core.czar`
 	 * @param signal aborts the read; local sources ignore it
@@ -140,6 +145,10 @@ export const parseByteRanges = (body: Uint8Array<ArrayBuffer>, boundary: string)
 	}
 };
 
+const IMMUTABLE_ARCHIVE = new RegExp(
+	`^(?:assets|shards|irradiance)/[\\w.-]+-[a-f0-9]{${ARCHIVE_ID_LENGTH}}\\.czar$`,
+);
+
 /**
  * @param baseUrl the package directory's URL; a trailing slash is added if missing
  * @returns a source issuing one HTTP range request per read, or per several where the server answers
@@ -162,11 +171,40 @@ export const httpSource = (baseUrl: string): PackageSource => {
 	let multiRange: 'untried' | 'answered' | 'refused' = 'untried';
 	const source: PackageSource = {
 		label: base,
+		archiveCacheKey(path) {
+			if (!IMMUTABLE_ARCHIVE.test(path) || /[?#]/.test(base)) {
+				return null;
+			}
+			const url = new URL(path, new URL(base, location.href));
+			return url.origin === location.origin && !url.username && !url.password ? url.href : null;
+		},
 		async readFile(path, signal) {
 			const response = await fetchOk(path, { signal });
 			return new Uint8Array(await response.arrayBuffer());
 		},
 		async readRanges(path, ranges, signal) {
+			// czar members are 16-byte aligned. merge adjacent misses on the wire, but return
+			// separate transferable buffers so cache keys never depend on request grouping.
+			if (ranges.some((r, i) => i > 0 && r.offset - (ranges[i - 1].offset + ranges[i - 1].length) < 16)) {
+				const spans: ByteRange[] = [];
+				for (const r of ranges) {
+					const last = spans.at(-1);
+					if (last && r.offset - (last.offset + last.length) < 16) {
+						last.length = r.offset + r.length - last.offset;
+					} else {
+						spans.push({ ...r });
+					}
+				}
+				const parts = await source.readRanges(path, spans, signal);
+				let i = 0;
+				return ranges.map((r) => {
+					if (r.offset >= spans[i].offset + spans[i].length) {
+						i++;
+					}
+					const at = r.offset - spans[i].offset;
+					return r.length === spans[i].length ? parts[i] : parts[i].slice(at, at + r.length);
+				});
+			}
 			const single = (): Promise<Uint8Array<ArrayBuffer>[]> =>
 				Promise.all(ranges.map((range) => source.readRange(path, range, signal)));
 			if (multiRange === 'refused' || ranges.length < 2) {
@@ -393,6 +431,9 @@ export const importToOpfs = async (
 				if (name !== 'debug') {
 					await copyDir(handle, await to.getDirectoryHandle(name, { create: true }));
 				}
+				continue;
+			}
+			if (from === source && name === CORE_BROTLI) {
 				continue;
 			}
 			const file = await handle.getFile();

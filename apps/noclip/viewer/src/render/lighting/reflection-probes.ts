@@ -14,7 +14,9 @@ export const MAX_REFLECTION_PROBES = 32;
 /** cubemap face edge, texels (every shipped local reflection probe is 128² BC6H with 8 mips) */
 const PROBE_SIZE = 128;
 const PROBE_MIPS = 8;
-const PROBE_FORMAT: GPUTextureFormat = 'bc6h-rgb-ufloat';
+/** supported cube-array cache formats for local reflection probes */
+export type ReflectionProbeFormat = 'bc6h-rgb-ufloat' | 'rgb9e5ufloat';
+const DEFAULT_PROBE_FORMAT: ReflectionProbeFormat = 'bc6h-rgb-ufloat';
 /** vec4s per probe in the GPU storage buffer */
 const PROBE_VEC4S = 7;
 /** screen tile edge for reflection probe binning, render px */
@@ -55,10 +57,11 @@ export class ReflectionProbes {
 	/** storage buffer holding up to 32 packed probe records (7 vec4s each) */
 	readonly buffer: GPUBuffer;
 	/** `cube-array` texture view of cached probe cubemaps (or a 1×1 placeholder without BC support) */
-	readonly view: GPUTextureView;
+	view: GPUTextureView;
 	readonly #device: GPUDevice;
 	readonly #bc: boolean;
-	readonly #texture: GPUTexture;
+	#format: ReflectionProbeFormat | null;
+	#texture: GPUTexture;
 	readonly #data = new Float32Array(MAX_REFLECTION_PROBES * PROBE_VEC4S * 4);
 	readonly #uploaded = new Float32Array(MAX_REFLECTION_PROBES * PROBE_VEC4S * 4);
 	#uploadedCount = -1;
@@ -88,35 +91,49 @@ export class ReflectionProbes {
 			usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
 		});
 		if (bc) {
-			this.#texture = device.createTexture({
-				label: 'reflection probe cache',
-				size: [PROBE_SIZE, PROBE_SIZE, 6 * MAX_REFLECTION_PROBES],
-				format: PROBE_FORMAT,
-				mipLevelCount: PROBE_MIPS,
-				usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-			});
+			this.#format = DEFAULT_PROBE_FORMAT;
+			this.#texture = this.#createCacheTexture(DEFAULT_PROBE_FORMAT);
 		} else {
-			this.#texture = device.createTexture({
-				label: 'reflection probe placeholder',
-				size: [1, 1, 6],
-				format: 'rgba8unorm',
-				usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-			});
+			this.#format = null;
+			this.#texture = this.#createPlaceholder();
 		}
 		this.view = this.#texture.createView({ dimension: 'cube-array' });
 	}
 
+	#createCacheTexture(format: ReflectionProbeFormat): GPUTexture {
+		return this.#device.createTexture({
+			label: `reflection probe cache (${format})`,
+			size: [PROBE_SIZE, PROBE_SIZE, 6 * MAX_REFLECTION_PROBES],
+			format,
+			mipLevelCount: PROBE_MIPS,
+			usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+		});
+	}
+
+	#createPlaceholder(): GPUTexture {
+		return this.#device.createTexture({
+			label: 'reflection probe placeholder',
+			size: [1, 1, 6],
+			format: 'rgba8unorm',
+			usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+		});
+	}
+
 	/** @returns GPU bytes of the probe cache texture and record buffer */
 	get bytes(): number {
-		if (!this.#bc) {
+		if (this.#format === null) {
 			return this.buffer.size;
 		}
-		// 128² BC6H mip chain (8 mips, 4×4 blocks of 16 bytes) × 6 faces × 32 slots
+		// 128² mip chain (8 mips) × 6 faces × 32 slots
 		let faceBytes = 0;
 		for (let mip = 0; mip < PROBE_MIPS; mip++) {
 			const edge = Math.max(1, PROBE_SIZE >> mip);
-			const blocks = Math.ceil(edge / 4);
-			faceBytes += blocks * blocks * 16;
+			if (this.#format === 'bc6h-rgb-ufloat') {
+				const blocks = Math.ceil(edge / 4);
+				faceBytes += blocks * blocks * 16;
+			} else {
+				faceBytes += edge * edge * 4;
+			}
 		}
 		return this.buffer.size + faceBytes * 6 * MAX_REFLECTION_PROBES;
 	}
@@ -126,8 +143,14 @@ export class ReflectionProbes {
 		return this.#frame;
 	}
 
-	/** @param probes the package's local reflection probes, or none */
-	setProbes(probes: readonly ReflectionProbeEntry[]): void {
+	/**
+	 * replaces the active package's probes and switches the cube-array cache format when needed.
+	 *
+	 * @param probes the package's local reflection probes, or none
+	 * @param format probe cubemap format (`bc6h-rgb-ufloat` or `rgb9e5ufloat`)
+	 * @returns `true` if {@link view} was recreated and frame bind groups must be rebuilt
+	 */
+	setProbes(probes: readonly ReflectionProbeEntry[], format: ReflectionProbeFormat = DEFAULT_PROBE_FORMAT): boolean {
 		this.#entries = probes;
 		this.#shown = null;
 		this.#slotsByTexture.clear();
@@ -137,6 +160,16 @@ export class ReflectionProbes {
 		this.#frame.count = 0;
 		this.#frame.tilesX = 0;
 		this.#frame.tilesY = 0;
+		const desired: ReflectionProbeFormat | null =
+			probes.length === 0 ? this.#format : format === 'rgb9e5ufloat' ? 'rgb9e5ufloat' : this.#bc ? 'bc6h-rgb-ufloat' : null;
+		if (desired !== this.#format) {
+			this.#texture.destroy();
+			this.#format = desired;
+			this.#texture = desired === null ? this.#createPlaceholder() : this.#createCacheTexture(desired);
+			this.view = this.#texture.createView({ dimension: 'cube-array' });
+			return true;
+		}
+		return false;
 	}
 
 	/** @param shown per visibility group of the package, whether its content shows */
@@ -162,7 +195,7 @@ export class ReflectionProbes {
 		textures: TextureStore;
 	}): Readonly<ReflectionProbeFrame> {
 		const { camera, width, height, planes, stream, textures } = input;
-		if (!this.#bc || this.#entries.length === 0) {
+		if (this.#format === null || this.#entries.length === 0) {
 			this.#frame.count = 0;
 			this.#frame.tilesX = 0;
 			this.#frame.tilesY = 0;
@@ -201,7 +234,7 @@ export class ReflectionProbes {
 				gpu === null ||
 				gpu.width !== PROBE_SIZE ||
 				gpu.height !== PROBE_SIZE ||
-				gpu.format !== PROBE_FORMAT ||
+				gpu.format !== this.#format ||
 				gpu.mipLevelCount !== PROBE_MIPS
 			) {
 				continue;
@@ -212,9 +245,10 @@ export class ReflectionProbes {
 			}
 			if (slot.needsCopy) {
 				encoder ??= this.#device.createCommandEncoder({ label: 'reflection probe cache' });
+				const blockAlign = this.#format === 'bc6h-rgb-ufloat';
 				for (let mip = 0; mip < PROBE_MIPS; mip++) {
 					const edge = Math.max(1, PROBE_SIZE >> mip);
-					const copyEdge = Math.ceil(edge / 4) * 4;
+					const copyEdge = blockAlign ? Math.ceil(edge / 4) * 4 : edge;
 					encoder.copyTextureToTexture(
 						{ texture: gpu, mipLevel: mip },
 						{ texture: this.#texture, mipLevel: mip, origin: [0, 0, slot.index * 6] },

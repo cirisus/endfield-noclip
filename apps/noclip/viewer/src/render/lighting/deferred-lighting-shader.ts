@@ -380,6 +380,9 @@ export const fsDeferredLighting = tgpu.fragmentFn({
 	if (depth <= 0) {
 		std.discard();
 	}
+	if (frame.flags.y === d.u32(7)) {
+		return d.vec4f(d.vec3f(std.clamp(1 / std.max(std.length(rel), 1), 0, 1)), 1);
+	}
 	const em = std.textureLoad(deferredInputsLayout.$.gbEmission, px, 0);
 	const ga = std.textureLoad(deferredInputsLayout.$.gbA, px, 0);
 	const gb = std.textureLoad(deferredInputsLayout.$.gbB, px, 0);
